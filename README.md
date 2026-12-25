@@ -4,6 +4,15 @@ An Android, iOS and macOS app for the **soundcore Work (D3200)** voice recorder.
 
 This is an unofficial app. It is not made or endorsed by Anker or soundcore.
 
+<p>
+  <img src="docs/screenshots/transcript.png" width="24%" alt="Transcript following playback, with the spoken word coloured">
+  <img src="docs/screenshots/summary.png" width="24%" alt="AI summary">
+  <img src="docs/screenshots/chat.png" width="24%" alt="Chat about a recording">
+  <img src="docs/screenshots/todo.png" width="24%" alt="To-dos found in recordings">
+</p>
+
+<sub>Shown with an invented recording.</sub>
+
 ## Features
 
 - **Record and sync**: control the recorder and transfer its recordings over Bluetooth or Wi-Fi.
