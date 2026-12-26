@@ -5,6 +5,26 @@ import 'package:anker_recorder/crypto/device_crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('chunk decryption matches plain AES-CTR for every key size', () {
+    for (final size in [16, 32]) {
+      final key = Uint8List.fromList(List.generate(size, (i) => i * 7 + 3));
+      final nonce = Uint8List.fromList(List.generate(16, (i) => 255 - i));
+      final data = Uint8List.fromList(List.generate(160, (i) => i * 3 % 256));
+      final stream = AesCtrStreamDecrypt(fileKey: key, nonce: nonce);
+      // 25 makes the counter carry into the next byte inside a chunk.
+      for (final index in [0, 1, 25, 26183, 6553]) {
+        expect(
+          stream.decryptChunk(data, index),
+          DeviceCrypto.aesCtrDecrypt(
+            data: data,
+            key: key,
+            iv: stream.buildCounter(index),
+          ),
+        );
+      }
+    }
+  });
+
   test('HKDF-SHA256 length and determinism', () {
     final ikm = Uint8List.fromList(List.generate(32, (i) => i));
     final salt = Uint8List.fromList([1, 2, 3]);

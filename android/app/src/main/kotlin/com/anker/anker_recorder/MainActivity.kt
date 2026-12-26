@@ -8,6 +8,19 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : AudioServiceActivity() {
     private var actions: ActionsBridge? = null
 
+    // Back on the first screen leaves the app running. Closing the activity
+    // would end the Flutter engine, and with it the Bluetooth transfer.
+    // Flutter must therefore always receive Back: when it has nothing to go
+    // back to it stops listening, and Android 13+ then closes the activity.
+    override fun setFrameworkHandlesBack(frameworkHandlesBack: Boolean) {
+        super.setFrameworkHandlesBack(true)
+    }
+
+    override fun popSystemNavigator(): Boolean {
+        moveTaskToBack(true)
+        return true
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         actions?.onIntent(intent)

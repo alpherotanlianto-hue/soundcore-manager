@@ -1,7 +1,7 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -118,7 +118,9 @@ class BleService {
   /// Ensures we can scan/connect. Throws a human-readable [Exception] on hard fail.
   Future<void> ensureBluetoothReady() async {
     if (!await FlutterBluePlus.isSupported) {
-      throw Exception('This device does not support Bluetooth Low Energy (BLE).');
+      throw Exception(
+        'This device does not support Bluetooth Low Energy (BLE).',
+      );
     }
 
     var state = await _waitForStableAdapterState();
@@ -141,7 +143,8 @@ class BleService {
 
     if (state == BluetoothAdapterState.off) {
       // Android can request turn-on; macOS must be toggled in Control Center.
-      if (Platform.isAndroid) {
+      // Never over another app: the request is a system dialog.
+      if (Platform.isAndroid && !_hidden) {
         try {
           _log('Requesting Bluetooth turnOn…');
           await FlutterBluePlus.turnOn(timeout: 20);
@@ -170,6 +173,10 @@ class BleService {
     throw Exception('Bluetooth not ready (state: $state).');
   }
 
+  /// Another app is in front or the screen is off.
+  static bool get _hidden =>
+      WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed;
+
   Future<void> startScan({
     Duration timeout = const Duration(seconds: 30),
   }) async {
@@ -185,6 +192,8 @@ class BleService {
     _scanController.add([]);
     await _stopScanAndWait();
 
+    var listed = 0;
+    final sinceListed = Stopwatch()..start();
     _scanSub = FlutterBluePlus.scanResults.listen((results) {
       for (final r in results) {
         adsSeen++;
@@ -208,12 +217,15 @@ class BleService {
               ? 'mac:$mac'
               : 'id:${parsed.id}';
           _found[scanKey] = parsed;
-          _log(
-            'MATCH ${parsed.displayName} mac=${parsed.macAddress} '
-            'uuid=${parsed.serviceUuid} rssi=${parsed.rssi}',
-          );
         }
       }
+      // Every advertisement nearby lands here, many times a second. Pass on
+      // new recorders at once and the rest (signal strength) twice a second.
+      if (_found.length == listed && sinceListed.elapsedMilliseconds < 500) {
+        return;
+      }
+      listed = _found.length;
+      sinceListed.reset();
       final list = _found.values.toList()
         ..sort((a, b) {
           final sa = a.isD3200 ? 0 : (a.looksLikeSoundcore ? 1 : 2);
@@ -232,7 +244,12 @@ class BleService {
       'Open BLE scan (software filter for ${AnkerUuids.d3200Service.str128}, '
       'soundcore devices only)…',
     );
+    // Android runs no open scan while the screen is off, so a recorder that
+    // dropped out could not come back. It does run one for a known service.
     await FlutterBluePlus.startScan(
+      withServices: Platform.isAndroid && _hidden
+          ? [AnkerUuids.d3200Service]
+          : const [],
       timeout: timeout,
       androidUsesFineLocation: true,
       // continuousDuplicates helps catch intermittent ads on Apple platforms
@@ -585,8 +602,25 @@ class BleService {
     _rxBuffer.addAll(data);
     final packets = ProtocolFrame.processBuffer(_rxBuffer);
     for (final p in packets) {
-      _log('RX $p  ${p.raw.toHex()}');
+      // Audio arrives as tens of thousands of packets; logging each of them
+      // slowed the transfer down.
+      if (!p.isFileSlice) _log('RX $p  ${p.raw.toHex()}');
       _packetController.add(p);
+    }
+  }
+
+  /// Asks Android for a faster link while a file is coming in.
+  Future<void> setFastTransfer(bool fast) async {
+    final device = _device;
+    if (!Platform.isAndroid || device == null || !isConnected) return;
+    try {
+      await device.requestConnectionPriority(
+        connectionPriorityRequest: fast
+            ? ConnectionPriority.high
+            : ConnectionPriority.balanced,
+      );
+    } catch (e) {
+      _log('Connection priority not changed: $e');
     }
   }
 

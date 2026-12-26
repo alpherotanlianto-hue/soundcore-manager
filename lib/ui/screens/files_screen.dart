@@ -634,7 +634,7 @@ class _DeviceFilesTab extends StatelessWidget {
                     itemBuilder: (context, i) {
                       final f = c.files[i];
                       final selected = c.selectedFileIds.contains(f.fileId);
-                      final hasLocal = c.localPathFor(f.fileId) != null;
+                      final hasLocal = c.isDownloaded(f);
                       final downloading = c.activeBleDownloadFileId == f.fileId;
                       final locked = c
                           .recordingView(
@@ -772,9 +772,10 @@ _LibraryEntry _libraryEntryFor(RecorderController c, String path) {
     path: path,
   );
   final r = c.recordingView(reference);
-  final text = FilesBody.cleanTranscript(
-    r.text,
-  ).replaceAll(_previewPrefix, '');
+  // Two lines are shown, so the rest of a long transcript is left alone.
+  final clean = FilesBody.cleanTranscript(r.text);
+  final text = (clean.length > 600 ? clean.substring(0, 600) : clean)
+      .replaceAll(_previewPrefix, '');
   final status = r.audioLocked
       ? (r.live ? 'Recording' : 'Saving')
       : r.processing

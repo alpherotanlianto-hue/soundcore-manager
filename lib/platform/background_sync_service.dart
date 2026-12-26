@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -12,9 +13,20 @@ class BackgroundSyncService {
   );
 
   static bool _running = false;
+  static Timer? _stopTimer;
+
+  /// Stops after [delay] unless [start] is called first, so that a dropped
+  /// connection can come back while another app is open.
+  static void stopLater(Duration delay) {
+    if (!Platform.isAndroid || !_running) return;
+    _stopTimer ??= Timer(delay, () => unawaited(stop()));
+  }
 
   static Future<void> start() async {
-    if (!Platform.isAndroid || _running) return;
+    _stopTimer?.cancel();
+    _stopTimer = null;
+    // Asked again even when running: Android may have ended it since.
+    if (!Platform.isAndroid) return;
     try {
       await _channel.invokeMethod<void>('start');
       _running = true;
@@ -26,6 +38,8 @@ class BackgroundSyncService {
   }
 
   static Future<void> stop() async {
+    _stopTimer?.cancel();
+    _stopTimer = null;
     if (!Platform.isAndroid || !_running) return;
     try {
       await _channel.invokeMethod<void>('stop');

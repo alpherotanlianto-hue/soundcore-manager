@@ -1,4 +1,5 @@
 ﻿import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'ogg_opus.dart';
@@ -12,7 +13,12 @@ class OpusWave {
   static const channels = 1;
   static const bitsPerSample = 16;
 
-  static Future<String> convertRawFile(String path) async {
+  /// Runs in the background: a long recording has hundreds of thousands of
+  /// frames, and decoding them on the main thread made the app stutter.
+  static Future<String> convertRawFile(String path) =>
+      Isolate.run(() => _convertRawFile(path));
+
+  static Future<String> _convertRawFile(String path) async {
     if (path.endsWith('.wav')) return path;
     if (path.endsWith('.opus.bin')) {
       throw StateError('Encrypted raw files cannot be converted');
@@ -81,7 +87,6 @@ class OpusWave {
         if (pcmBatch.isNotEmpty) {
           await output.writeFrom(pcmBatch.takeBytes());
         }
-        await Future<void>.delayed(Duration.zero);
       }
       if (pcmBatch.isNotEmpty) {
         await output.writeFrom(pcmBatch.takeBytes());

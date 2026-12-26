@@ -169,6 +169,8 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
             _resetAuthSessionState();
           }
           _stopBatteryPoll();
+          // End the transfer now; it continues after the reconnect.
+          _blePull.cancel();
           _fileListPageTimeout?.cancel();
           _loadingFileListPages = false;
           _completeFileRefresh();
@@ -179,6 +181,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
           // Reconnect unexpected drops immediately, except for the expected
           // BLE→Wi-Fi handoff; that reconnect starts after transfer cleanup.
           if (bound && !_explicitDisconnect && !wifiHandoff) {
+            BackgroundSyncService.stopLater(_reconnectWindow);
             _resetBoundReconnectBackoff();
             unawaited(startScan());
           }
@@ -199,8 +202,8 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     _subs.add(_ble.packets.listen(_onPacket));
     _subs.add(
       _ble.logs.listen((m) {
+        // Diagnostics only: no screen shows them, so nothing is rebuilt.
         logs = [m, ...logs].take(80).toList();
-        notifyListeners();
       }),
     );
 
@@ -3346,6 +3349,9 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
       phase = AppPhase.idle;
       statusMessage = null;
       notifyListeners();
+      // Bluetooth may only be off for a moment. Without permission there is
+      // nothing to retry.
+      if (!bluetoothPermissionDenied) _scheduleBoundReconnect();
     }
   }
 
@@ -3399,6 +3405,9 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
       }
     });
   }
+
+  /// How long the app stays awake in the background for a lost recorder.
+  static const _reconnectWindow = Duration(minutes: 5);
 
   void _resetBoundReconnectBackoff() {
     _boundReconnectTimer?.cancel();
@@ -3493,7 +3502,10 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
       activeDevice = lastKnownDevice;
       connected = false;
       if (!_ble.isConnected) {
-        await BackgroundSyncService.stop();
+        // A recorder that dropped out may answer the next attempt.
+        BackgroundSyncService.stopLater(
+          bound ? _reconnectWindow : Duration.zero,
+        );
       }
       _scheduleBoundReconnect();
       if (_recordingShortcutPending) {
@@ -4042,6 +4054,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
 
   var _fileListPage = 0;
   var _loadingFileListPages = false;
+  final _sinceFileList = Stopwatch()..start();
   final List<OfflineFileEntry> _fileListPages = [];
   Timer? _fileListPageTimeout;
   Completer<void>? _fileRefreshDone;
@@ -4104,7 +4117,14 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     if (done != null && !done.isCompleted) done.complete();
   }
 
-  Future<void> listFiles() {
+  Future<void> listFiles() async {
+    // Replies carry no page number. Starting over between two pages made the
+    // late page end the new list, and the newest recordings went missing.
+    if (_loadingFileListPages &&
+        _sinceFileList.elapsed < const Duration(seconds: 3)) {
+      return;
+    }
+    _sinceFileList.reset();
     _fileListPageTimeout?.cancel();
     _fileListPage = 0;
     _fileListPages.clear();
@@ -4227,6 +4247,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
       if (!encryptReady) await establishEncryptSession();
       if (_shouldYieldAutoTransfer) return;
       phase = AppPhase.busy;
+      await _ble.setFastTransfer(true);
 
       for (final file in missing) {
         if (_shouldYieldAutoTransfer) break;
@@ -4259,6 +4280,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
             },
           );
           final path = await _convertExportToWav(rawPath, register: false);
+          _localDurations.remove(path);
           _registerExportedPaths([path]);
           completeIds.add(file.fileId);
           exported++;
@@ -4267,12 +4289,14 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
         } on BleFilePullCancelled {
           break;
         } catch (error) {
-          failed.add(file.fileId);
+          final dropped = !connected || !_ble.isConnected;
+          // After a lost connection the transfer continues on reconnect.
+          if (!dropped) failed.add(file.fileId);
           logs = [
             'AUTO EXPORT ${file.fileId} failed: $error',
             ...logs,
           ].take(80).toList();
-          if (!connected || !_ble.isConnected) break;
+          if (dropped) break;
         }
       }
 
@@ -4287,6 +4311,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
             : 'Auto transfer incomplete';
       }
     } finally {
+      unawaited(_ble.setFastTransfer(false));
       _autoDownloadingFileId = null;
       _autoTransferRunning = false;
       _autoTransferDone = null;
@@ -4347,6 +4372,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
 
       phase = AppPhase.busy;
       notifyListeners();
+      await _ble.setFastTransfer(true);
       final rawPath = await _blePull.pullFile(
         file,
         onProgress: (received, expected) {
@@ -4364,19 +4390,31 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
         },
       );
       final path = await _convertExportToWav(rawPath, register: false);
+      _localDurations.remove(path);
       _registerExportedPaths([path]);
       statusMessage = 'Downloaded ${file.title}';
     } on BleFilePullCancelled {
       statusMessage = 'Download cancelled';
     } catch (e) {
-      errorMessage = 'Download failed. Reconnect the device and retry.';
+      errorMessage =
+          'Download stopped. It continues where it left off when you retry.';
       statusMessage = 'Download failed';
     } finally {
+      unawaited(_ble.setFastTransfer(false));
       downloadingFileId = null;
       phase = connected ? AppPhase.ready : AppPhase.idle;
       notifyListeners();
       _scheduleAutoTransferMissing();
     }
+  }
+
+  /// Whether the whole recording is on the phone, not a copy that was cut off.
+  bool isDownloaded(OfflineFileEntry file) {
+    final path = localPathFor(file.fileId);
+    if (path == null) return false;
+    final local = localDurationForPath(path);
+    return local == null ||
+        local.inMilliseconds >= (file.durationMs * 0.95).floor();
   }
 
   Future<Set<int>> _completeLocalExportIds(
@@ -5329,6 +5367,9 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _onPacket(DecodedPacket p) {
+    // Audio data belongs to the download or the live stream, which report
+    // their own progress. Rebuilding for each packet froze the app.
+    if (p.isFileSlice) return;
     // Device info family (type 0x01)
     if (p.cmdType == RxCmd.deviceInfoType) {
       if (p.cmdId == RxCmd.deviceInfoId) {

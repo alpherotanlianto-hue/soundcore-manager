@@ -142,8 +142,10 @@ class AppTheme {
   /// Corner radius of cards.
   static const double cardRadius = 24;
 
-  static ThemeData get light => _build(Brightness.light, AppColors._light);
-  static ThemeData get dark => _build(Brightness.dark, AppColors._dark);
+  // Built once: a new ThemeData counts as a changed theme, and MaterialApp
+  // then animates to it by redrawing the whole app for 200 ms.
+  static final ThemeData light = _build(Brightness.light, AppColors._light);
+  static final ThemeData dark = _build(Brightness.dark, AppColors._dark);
 
   /// Status and navigation bar icons that stay readable on the page.
   static SystemUiOverlayStyle overlayStyle(Brightness brightness) {

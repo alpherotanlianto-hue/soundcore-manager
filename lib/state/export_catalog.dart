@@ -1,11 +1,18 @@
-﻿import '../protocol/models.dart';
+﻿import 'dart:math' as math;
+
+import '../protocol/models.dart';
 
 /// Pure ordering/deduplication helpers for device and local recording lists.
 class ExportCatalog {
   ExportCatalog._();
 
   /// Accepts Windows separators too, which `path_provider` returns there.
-  static String _fileName(String path) => path.split(RegExp(r'[/\\]')).last;
+  static String _fileName(String path) {
+    final slash = math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+    return path.substring(slash + 1);
+  }
+
+  static final RegExp _leadingId = RegExp(r'^(\d+)');
 
   static final RegExp _supportedName = RegExp(
     r'^\d+(?:_[^/\\]+)?\.(?:wav|opus(?:\.bin)?)$',
@@ -16,7 +23,7 @@ class ExportCatalog {
 
   static int? fileIdFromPath(String path) {
     final name = _fileName(path);
-    final match = RegExp(r'^(\d+)').firstMatch(name);
+    final match = _leadingId.firstMatch(name);
     if (match == null) return null;
     return int.tryParse(match.group(1)!);
   }

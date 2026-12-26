@@ -31,6 +31,8 @@ Future<void> main() async {
       debugPrint('[BLE] State restoration setup failed: $error');
     }
   }
+  // The plugin logs every packet by default, which slows down transfers.
+  unawaited(FlutterBluePlus.setLogLevel(LogLevel.warning));
   final controller = RecorderController();
   runApp(SoundcoreManagerApp(controller: controller));
   unawaited(
@@ -72,8 +74,9 @@ class _SoundcoreManagerAppState extends State<SoundcoreManagerApp>
   Widget build(BuildContext context) {
     final app = Builder(
       builder: (context) {
-        final controller = context.watch<RecorderController>();
-        final themeMode = controller.themeMode;
+        final themeMode = context.select<RecorderController, ThemeMode>(
+          (controller) => controller.themeMode,
+        );
         final platformDark =
             WidgetsBinding.instance.platformDispatcher.platformBrightness ==
                 Brightness.dark;

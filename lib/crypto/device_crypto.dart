@@ -473,12 +473,30 @@ class AesCtrStreamDecrypt {
     return iv;
   }
 
+  // Set up once per file: a transfer has tens of thousands of chunks.
+  late final AESEngine _aes = AESEngine()..init(true, KeyParameter(fileKey));
+  final _keyStream = Uint8List(16);
+
   Uint8List? decryptChunk(Uint8List data, int index) {
-    return DeviceCrypto.aesCtrDecrypt(
-      data: data,
-      key: fileKey,
-      iv: buildCounter(index),
-    );
+    try {
+      final counter = buildCounter(index);
+      final out = Uint8List(data.length);
+      for (var offset = 0; offset < data.length; offset += 16) {
+        _aes.processBlock(counter, 0, _keyStream, 0);
+        final end = min(offset + 16, data.length);
+        for (var i = offset; i < end; i++) {
+          out[i] = data[i] ^ _keyStream[i - offset];
+        }
+        for (var i = 15; i >= 0; i--) {
+          counter[i] = (counter[i] + 1) & 0xFF;
+          if (counter[i] != 0) break;
+        }
+      }
+      return out;
+    } catch (e) {
+      debugPrint('[Crypto] decryptChunk: $e');
+      return null;
+    }
   }
 }
 

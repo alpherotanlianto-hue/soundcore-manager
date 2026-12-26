@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import '../crypto/device_crypto.dart';
 import '../protocol/commands.dart';
 import '../protocol/frame.dart';
+import '../protocol/models.dart';
 
 /// Live status of Feishu-style realtime BLE transfer (`1A07` realtimeFlag=1).
 class RealtimeStreamState {
@@ -123,7 +124,7 @@ class RealtimeBleStream {
       await write(
         DeviceCommands.startTransportAudioFile(
           fileId: fileId,
-          alreadyTransferred: _received,
+          alreadyTransferred: OfflineFileEntry.transportOffset(_received),
           realtimeFlag: 1,
         ),
       );
@@ -174,6 +175,8 @@ class RealtimeBleStream {
     if (_sub != null) return;
     _sub = packets.listen(_onPacket);
   }
+
+  final _sinceProgress = Stopwatch()..start();
 
   void _onPacket(DecodedPacket pkt) {
     if (pkt.cmdType != RxCmd.transportType &&
@@ -227,6 +230,13 @@ class RealtimeBleStream {
         } else {
           _idleFinalizeTimer?.cancel();
         }
+        // 50 packets a second: listeners only need the size now and then.
+        if (_state.active &&
+            _state.fileId == _fileId &&
+            _sinceProgress.elapsedMilliseconds < 500) {
+          return;
+        }
+        _sinceProgress.reset();
         _emit(
           _state.copyWith(
             active: true,

@@ -112,6 +112,10 @@ class DecodedPacket {
   /// byte still reads success, so the payload is the only sign of refusal.
   bool get isRejected => payload.length == 1 && payload[0] == 0xFF;
 
+  /// Audio data of a file (`1A/08`, or `1A/12` with marks).
+  bool get isFileSlice =>
+      (cmdType == 0x1A || cmdType == 0x1B) && (cmdId == 0x08 || cmdId == 0x12);
+
   bool get isSuccess => !isRejected && (successFlag == 1 || statusByte == 1);
 
   factory DecodedPacket.fromBytes(List<int> bytes) {

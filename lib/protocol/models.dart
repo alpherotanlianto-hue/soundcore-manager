@@ -328,6 +328,12 @@ class OfflineFileEntry {
   static int payloadBytesForHeadSize(int headSize) =>
       headSize ~/ transportBytesPerFrame * payloadBytesPerFrame;
 
+  /// Position the device expects in a `1A/07` request to continue after
+  /// [payloadBytes] of audio. It counts transport bytes as well; any other
+  /// value makes it send slices that start in the middle of a frame.
+  static int transportOffset(int payloadBytes) =>
+      payloadBytes ~/ payloadBytesPerFrame * transportBytesPerFrame;
+
   final int fileId;
 
   /// Raw size value from the device file list. It is not a byte count:

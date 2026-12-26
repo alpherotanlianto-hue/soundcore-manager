@@ -120,16 +120,49 @@ void main() {
     },
   );
 
+  test('a second list request does not lose the first page', () async {
+    controller.autoRealtime = false;
+    await controller.listFiles();
+    ble.filePage([for (var id = 219; id > 209; id--) id]);
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    // Another part of the app asks while page two is on its way.
+    await controller.listFiles();
+    ble.filePage([102, 101]);
+    await _until(() => controller.files.length == 12);
+    expect(controller.files.first.fileId, 219);
+  });
+
+  test('audio packets do not rebuild the app one by one', () async {
+    await startBacklog();
+    var rebuilds = 0;
+    void count() => rebuilds++;
+    controller.addListener(count);
+    for (var i = 0; i < 1000; i++) {
+      ble.slice(i);
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    controller.removeListener(count);
+    expect(rebuilds, lessThan(20));
+  });
+
   test('a truncated local export is downloaded again', () async {
     final exports = await Directory(
       '${directory.path}/AnkerRecorder/exports',
     ).create(recursive: true);
     // One 20 ms frame on disk; the device lists 8 frames (160 ms).
-    await File('${exports.path}/101.opus').writeAsBytes(List.filled(160, 0));
+    final audio = File('${exports.path}/101.opus');
+    await audio.writeAsBytes(List.filled(160, 0));
     await controller.listFiles();
     ble.filePage([101], listSize: 160);
     await _until(() => ble.downloads.isNotEmpty);
     expect(ble.downloads, [101]);
+    await _until(() => !controller.isDownloaded(controller.files.single));
+    ble.finish(frames: 8);
+    await _until(() => !controller.autoTransferActive);
+    expect(await audio.length(), 1280);
+    controller.localDurationForPath(controller.localPathFor(101)!);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(controller.isDownloaded(controller.files.single), isTrue);
   });
 
   test('a complete local export is not downloaded again', () async {
@@ -205,9 +238,17 @@ class _Ble extends BleService {
     ),
   );
 
-  void finish() {
-    final raw = Uint8List(175)..fillRange(14, 174, 1);
-    _emit(0x08, raw);
+  void slice(int i) => _emit(
+    0x08,
+    Uint8List(175)
+      ..setRange(9, 13, u32Le(i))
+      ..fillRange(14, 174, 1),
+  );
+
+  void finish({int frames = 1}) {
+    for (var i = 0; i < frames; i++) {
+      slice(i);
+    }
     _emit(0x0A, Uint8List(10));
   }
 

@@ -126,7 +126,29 @@ String applyTranscriptSpeakerAliases(
 ///
 /// Soniox endpoint detection emits `<end>` tokens; convert those to newlines
 /// and tidy surrounding whitespace.
+///
+/// Screens ask for the same transcripts on every rebuild, so results are kept:
+/// cleaning them all again took most of the main thread during a transfer.
 String normalizeSttText(String raw) {
+  if (raw.length < 64) return _normalizeSttText(raw);
+  final known = _normalizedTexts[raw];
+  if (known != null) return known;
+  final text = _normalizeSttText(raw);
+  _normalizedChars += raw.length + text.length;
+  if (_normalizedChars > 4000000) {
+    _normalizedTexts.clear();
+    _normalizedChars = raw.length + text.length;
+  }
+  _normalizedTexts[raw] = text;
+  // Callers often clean text that is clean already.
+  _normalizedTexts[text] = text;
+  return text;
+}
+
+final _normalizedTexts = <String, String>{};
+var _normalizedChars = 0;
+
+String _normalizeSttText(String raw) {
   var t = raw;
   // Soniox endpoint marker → paragraph break.
   t = t.replaceAll(RegExp(r'\s*<end>\s*', caseSensitive: false), '\n');
