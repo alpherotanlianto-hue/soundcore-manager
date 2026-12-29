@@ -13,6 +13,55 @@ This is an unofficial app. It is not made or endorsed by Anker or soundcore.
 
 <sub>Shown with an invented recording.</sub>
 
+## Get the app (Android)
+
+**[⬇ Download the app](https://github.com/alpherotanlianto-hue/soundcore-manager/releases/latest/download/soundcore-manager.apk)** (about 90 MB)
+
+You need an Android phone (Android 7 or later) and a soundcore Work (D3200) recorder. You don't need a GitHub account or a computer.
+
+### 1. Install it
+
+1. Open this page on your phone and tap the download link above.
+2. Open the downloaded file, `soundcore-manager.apk`.
+3. If Android says your browser is not allowed to install apps, tap **Settings**, turn on **Allow from this source**, then go back.
+4. Tap **Install**. Android may warn you because the app does not come from the Play Store. Only continue if you downloaded it from this page.
+5. Open **soundcore work AI**, which is the app's name on your phone.
+
+### 2. Connect your recorder
+
+1. Turn on Bluetooth and keep the recorder close to the phone.
+2. In the app, tap **Scan** and choose your soundcore Work.
+3. Allow the permissions Android asks for. The app needs them to find the recorder.
+
+If the recorder does not appear, close the official app first, because it may be holding the connection.
+
+### 3. Turn on transcripts and AI
+
+Playing and downloading recordings works right away. Transcripts and AI answers come from online services, and you connect them with a key: a long password that you copy from their website once.
+
+1. Open **Settings** in the app.
+2. Under **Speech service**, choose who turns speech into text. **Soniox** shows text live and tells speakers apart.
+3. Under **AI service**, choose who writes summaries and answers questions. **Gemini** has free models, so it is an easy one to start with.
+4. For each service, tap **Get a key**, sign in on the website, create a key and copy it.
+5. Go back to the app, paste the key and tap **Save**.
+
+Keep your keys private. Some services charge for use, so check their prices first. A ChatGPT or Claude subscription does not include a key. On Gemini's free plan, Google may use your text to improve its products.
+
+### 4. Use it
+
+- **Record**: start from the recorder, or tap **Start** in the **Device** tab.
+- **Get older recordings**: on **Home**, open **Device** and download the ones you want.
+- **Read and ask**: tap a recording to play it, read the transcript, see the summary or ask questions.
+- **To-dos**: tasks and dates found in your recordings are in the **To-do** tab.
+
+Ask people before you record them.
+
+### Update or remove
+
+To update, download the app again from this page and install it over the old one. Your recordings stay. **Uninstalling the app can delete the recordings and transcripts stored in it**, so export the ones you want to keep first.
+
+Something not working? [Report a problem](https://github.com/alpherotanlianto-hue/soundcore-manager/issues) (this needs a free GitHub account).
+
 ## Features
 
 - **Record and sync**: control the recorder and transfer its recordings over Bluetooth or Wi-Fi.
@@ -23,7 +72,7 @@ This is an unofficial app. It is not made or endorsed by Anker or soundcore.
 - **Export**: MP3, Excel or the original audio.
 - **Modern design**: light and dark mode, adjustable text size, playback controls in the notification.
 
-## Set up
+## For developers
 
 You need [Flutter](https://docs.flutter.dev/get-started/install).
 
@@ -36,6 +85,8 @@ flutter test         # run the tests
 
 On a Mac, `scripts/` has helpers for macOS and iOS builds.
 
+## Supported services
+
 Transcription and AI features use your own API keys, entered in **Settings**:
 
 | Feature | Service |
@@ -47,6 +98,7 @@ Audio or text is sent to the service you choose when you use these features.
 
 ## Known limits
 
+- OpenAI and Whisper have only been covered by automated tests so far, not used with a real account.
 - This version is tested on an Android phone. The iOS and macOS versions have not been tested with the latest changes.
 - Key binding for recorder firmware `03.56` and later has only been covered by unit tests, not confirmed on a device.
 
@@ -57,3 +109,5 @@ The recorder's Bluetooth protocol is described in [`PROTOCOL.md`](PROTOCOL.md) (
 ## License
 
 [MIT](LICENSE). Includes code from [Soundcore](https://github.com/tacshi/Soundcore) by Rocky Shi, also under the MIT License.
+
+The app includes [FFmpeg](https://ffmpeg.org) through [ffmpeg_kit_flutter_new_audio](https://pub.dev/packages/ffmpeg_kit_flutter_new_audio), under the LGPL 3.0.
