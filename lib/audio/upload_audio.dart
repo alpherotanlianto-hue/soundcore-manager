@@ -67,3 +67,43 @@ Future<UploadAudio> compressForUpload(String path) async {
   } catch (_) {}
   return original;
 }
+
+/// A recording cut into files of [length] each.
+class UploadParts {
+  const UploadParts(this.paths, this.length);
+
+  final List<String> paths;
+  final Duration length;
+
+  Future<void> dispose() => UploadAudio(paths.first, temporary: true).dispose();
+}
+
+/// Cuts a long recording into one-hour mono Opus files of about 14 MB, for
+/// services with a size limit. Returns null when that fails.
+Future<UploadParts?> splitForUpload(String path) async {
+  const length = Duration(hours: 1);
+  Directory? dir;
+  try {
+    dir = await Directory.systemTemp.createTemp('upload');
+    final session = await FFmpegKit.executeWithArguments([
+      '-y', '-i', path, '-vn', '-ac', '1', '-ar', '48000', //
+      '-c:a', 'libopus', '-b:a', '32k', '-f', 'segment', //
+      '-segment_time', '${length.inSeconds}', '-reset_timestamps', '1', //
+      p.join(dir.path, 'part%03d.ogg'),
+    ]);
+    final paths = [
+      await for (final file in dir.list())
+        if (file is File) file.path,
+    ]..sort();
+    if (ReturnCode.isSuccess(await session.getReturnCode()) &&
+        paths.isNotEmpty) {
+      return UploadParts(paths, length);
+    }
+  } catch (e) {
+    debugPrint('[Upload] splitting unavailable: $e');
+  }
+  try {
+    await dir?.delete(recursive: true);
+  } catch (_) {}
+  return null;
+}

@@ -1,14 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../ai/ai_client.dart';
 import '../../ai/stt_types.dart';
 import '../../ai/moss_stt.dart';
 import '../../ai/apple_speech.dart';
 import '../../ai/soniox_languages.dart';
+import '../../ai/whisper_stt.dart';
 import '../../state/app_settings_store.dart';
 import '../../state/recorder_controller.dart';
 import '../../theme/app_theme.dart';
+import '../widgets/service_logo.dart';
 import '../widgets/widgets.dart';
 
 /// Processing choices apply to the next recording.
@@ -53,7 +56,7 @@ class SettingsScreen extends StatelessWidget {
                 children: [
                   _SettingsSwitch(
                     title: 'Auto transcribe',
-                    subtitle: c.speechProvider == SttProvider.moss
+                    subtitle: !c.speechProvider.isLive
                         ? 'Generate text after recording ends'
                         : 'Generate text while recording',
                     value: c.autoTranscribe,
@@ -68,12 +71,15 @@ class SettingsScreen extends StatelessWidget {
                       label: 'Soniox API Key',
                       initialValue: c.sonioxApiKeyStored ?? '',
                       onSave: c.setSonioxApiKey,
+                      keyUrl: 'https://console.soniox.com',
                       privacyNote: 'Audio is sent to Soniox for transcription',
                     ),
                     const SizedBox(height: 14),
                     _TranscriptLanguageSelector(controller: c),
                   ] else if (c.speechProvider == SttProvider.moss)
                     _MossKeyField(controller: c)
+                  else if (c.speechProvider == SttProvider.whisper)
+                    _WhisperSettings(controller: c)
                   else
                     _AppleLanguageSettings(controller: c),
                   if (c.isLiveSession) ...[
@@ -86,7 +92,7 @@ class SettingsScreen extends StatelessWidget {
                       ),
                     ),
                   ],
-                  if (c.speechProvider != SttProvider.moss) ...[
+                  if (c.speechProvider.isLive) ...[
                     const Divider(height: 36),
                     _SttModeSelector(controller: c),
                   ],
@@ -140,70 +146,67 @@ class _AiSettings extends StatelessWidget {
     final config = controller.aiConfig;
     final names = controller.recordingNames;
     final unnamed = controller.unnamedRecordings.length;
-    void update({
-      AiProvider? provider,
-      ClaudeModel? model,
-      String? Function()? claudeKey,
-      String? Function()? deepSeekKey,
-    }) => controller.setAiConfig(
-      AiConfig(
-        provider: provider ?? config.provider,
-        claudeModel: model ?? config.claudeModel,
-        claudeApiKey: claudeKey == null ? config.claudeApiKey : claudeKey(),
-        deepSeekApiKey: deepSeekKey == null
-            ? config.deepSeekApiKey
-            : deepSeekKey(),
-      ),
-    );
+    final model = config.model;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        DropdownButtonFormField<AiProvider>(
-          key: ValueKey('ai-provider-${config.provider.name}'),
-          initialValue: config.provider,
-          decoration: const InputDecoration(labelText: 'AI service'),
-          isExpanded: true,
-          items: [
-            for (final provider in AiProvider.values)
-              DropdownMenuItem(value: provider, child: Text(provider.label)),
-          ],
-          onChanged: (provider) => update(provider: provider),
+        ServiceChooser<AiProvider>(
+          key: const ValueKey('ai-provider'),
+          label: 'AI service',
+          values: AiProvider.values,
+          selected: config.provider,
+          logo: ServiceLogo.ai,
+          name: (provider) => provider.label,
+          onSelected: (provider) =>
+              controller.setAiConfig(config.withProvider(provider)),
         ),
-        const SizedBox(height: 14),
-        if (config.provider == AiProvider.claude) ...[
-          DropdownButtonFormField<ClaudeModel>(
-            key: ValueKey('claude-model-${config.claudeModel.name}'),
-            initialValue: config.claudeModel,
+        const SizedBox(height: 18),
+        if (model != null) ...[
+          DropdownButtonFormField<AiModel>(
+            key: ValueKey('ai-model-${model.id}'),
+            initialValue: model,
             decoration: const InputDecoration(labelText: 'Model'),
             isExpanded: true,
             items: [
-              for (final model in ClaudeModel.values)
+              for (final option in config.models)
                 DropdownMenuItem(
-                  value: model,
-                  child: Text(model.label, overflow: TextOverflow.ellipsis),
+                  value: option,
+                  child: Text(option.label, overflow: TextOverflow.ellipsis),
                 ),
             ],
-            onChanged: (model) => update(model: model),
+            onChanged: (value) {
+              if (value != null) {
+                controller.setAiConfig(config.withModel(value));
+              }
+            },
           ),
           const SizedBox(height: 14),
-          _ApiKeyField(
-            key: const ValueKey('apikey-claude'),
-            label: 'Claude API Key',
-            initialValue: config.claudeApiKey ?? '',
-            onSave: (key) => update(claudeKey: () => key),
-            privacyNote:
-                'Transcripts and chat questions are sent to Anthropic. Usage '
-                'is billed to your Claude Console account.',
+        ],
+        _ApiKeyField(
+          key: ValueKey('apikey-${config.provider.name.toLowerCase()}'),
+          label: '${config.provider.label} API Key',
+          initialValue: config.apiKey ?? '',
+          // Read the settings again: they may have changed since this build.
+          onSave: (key) => controller.setAiConfig(
+            controller.aiConfig.withKey(config.provider, key),
           ),
-        ] else
-          _ApiKeyField(
-            key: const ValueKey('apikey-deepseek'),
-            label: 'DeepSeek API Key',
-            initialValue: config.deepSeekApiKey ?? '',
-            onSave: (key) => update(deepSeekKey: () => key),
-            privacyNote:
-                'Transcripts and chat questions are sent to DeepSeek.',
-          ),
+          keyUrl: config.provider.keyUrl,
+          privacyNote: switch (config.provider) {
+            AiProvider.claude =>
+              'Transcripts and chat questions are sent to Anthropic. Usage '
+                  'is billed to your Claude Console account, separate from a '
+                  'Claude subscription.',
+            AiProvider.openAi =>
+              'Transcripts and chat questions are sent to OpenAI. Usage is '
+                  'billed to your OpenAI API account, separate from a ChatGPT '
+                  'subscription.',
+            AiProvider.gemini =>
+              'Transcripts and chat questions are sent to Google. On the '
+                  'free tier Google may use them to improve its products.',
+            AiProvider.deepSeek =>
+              'Transcripts and chat questions are sent to DeepSeek.',
+          },
+        ),
         const Divider(height: 36),
         _SettingsSwitch(
           title: 'Find to-dos automatically',
@@ -334,19 +337,76 @@ class _ProviderSelector extends StatelessWidget {
   const _ProviderSelector({required this.controller});
   final RecorderController controller;
   @override
-  Widget build(BuildContext context) => DropdownButtonFormField<SttProvider>(
-    key: ValueKey('speech-provider-${controller.speechProvider.name}'),
-    initialValue: controller.speechProvider,
-    decoration: const InputDecoration(labelText: 'Speech service'),
-    isExpanded: true,
-    items: [
-      for (final provider in SttProvider.values)
-        DropdownMenuItem(value: provider, child: Text(provider.label)),
-    ],
-    onChanged: (provider) {
-      if (provider != null) controller.setSpeechProvider(provider);
-    },
+  Widget build(BuildContext context) => ServiceChooser<SttProvider>(
+    key: const ValueKey('speech-provider'),
+    label: 'Speech service',
+    values: SttProvider.values,
+    selected: controller.speechProvider,
+    logo: ServiceLogo.speech,
+    name: (provider) => provider.label,
+    onSelected: controller.setSpeechProvider,
   );
+}
+
+class _WhisperSettings extends StatelessWidget {
+  const _WhisperSettings({required this.controller});
+  final RecorderController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final host = controller.whisperHost;
+    final openAi = host == WhisperHost.openAi;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ServiceChooser<WhisperHost>(
+          key: const ValueKey('whisper-host'),
+          label: 'Run Whisper on',
+          values: WhisperHost.values,
+          selected: host,
+          logo: ServiceLogo.whisperHost,
+          name: (host) => host.label,
+          onSelected: controller.setWhisperHost,
+        ),
+        const SizedBox(height: 10),
+        Text(
+          openAi
+              ? 'OpenAI switches Whisper off on 26 February 2027. Groq keeps '
+                    'offering it.'
+              : 'Groq runs the newer Whisper large v3.',
+          style: TextStyle(
+            color: openAi ? AppColors.coral : AppColors.textSecondary,
+            fontSize: 13,
+            height: 1.35,
+          ),
+        ),
+        const SizedBox(height: 14),
+        _ApiKeyField(
+          key: ValueKey('apikey-whisper-${host.name}'),
+          label: '${host.label} API Key',
+          initialValue:
+              (openAi
+                  ? controller.aiConfig.openAiApiKey
+                  : controller.groqApiKey) ??
+              '',
+          onSave: (key) => openAi
+              ? controller.setAiConfig(
+                  controller.aiConfig.withKey(AiProvider.openAi, key),
+                )
+              : controller.setGroqApiKey(key),
+          keyUrl: openAi
+              ? AiProvider.openAi.keyUrl
+              : 'https://console.groq.com/keys',
+          privacyNote:
+              'Audio is sent to ${host.label}. Whisper transcribes after the '
+              'recording ends and does not tell speakers apart. Use Soniox '
+              'for live text and speaker names.',
+        ),
+        const SizedBox(height: 14),
+        _TranscriptLanguageSelector(controller: controller),
+      ],
+    );
+  }
 }
 
 class _AppleLanguageSettings extends StatelessWidget {
@@ -880,12 +940,15 @@ class _ApiKeyField extends StatefulWidget {
     required this.label,
     required this.initialValue,
     required this.onSave,
+    this.keyUrl,
     this.privacyNote,
   });
 
   final String label;
   final String initialValue;
   final ValueChanged<String?> onSave;
+  /// Page where the user creates this key.
+  final String? keyUrl;
   final String? privacyNote;
 
   @override
@@ -937,17 +1000,22 @@ class _ApiKeyFieldState extends State<_ApiKeyField> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Expanded(
-              child: Text(
-                widget.label,
-                style: const TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 13,
-                ),
-              ),
+            Text(
+              widget.label,
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
             ),
+            if (widget.keyUrl case final url?)
+              TextButton(
+                onPressed: () => launchUrl(
+                  Uri.parse(url),
+                  mode: LaunchMode.externalApplication,
+                ),
+                child: const Text('Get a key'),
+              ),
           ],
         ),
         const SizedBox(height: 8),

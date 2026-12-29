@@ -1,10 +1,15 @@
 enum SttProvider {
   apple('Apple On-device'),
   soniox('Soniox'),
+  whisper('Whisper'),
   moss('MOSS Pro');
 
   const SttProvider(this.label);
   final String label;
+
+  /// Whether text appears while recording. The others transcribe the finished
+  /// recording.
+  bool get isLive => this == apple || this == soniox;
 
   static SttProvider? parse(Object? value) {
     for (final provider in values) {

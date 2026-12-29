@@ -177,7 +177,7 @@ class TranscriptPanel extends StatelessWidget {
             Text(
               c.streamingSttActive
                   ? 'Transcribing…'
-                  : c.speechProvider == SttProvider.moss
+                  : !c.speechProvider.isLive
                   ? 'Text is generated after recording ends'
                   : 'Waiting for speech',
               style: TextStyle(

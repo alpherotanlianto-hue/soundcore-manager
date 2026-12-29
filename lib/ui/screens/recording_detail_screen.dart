@@ -611,7 +611,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                             recording.paused
                                 ? 'Stopped'
                                 : recording.live
-                                ? (recording.provider == SttProvider.moss
+                                ? (!recording.provider.isLive
                                       ? 'Recording…'
                                       : 'Live transcription')
                                 : recording.recordedAt == null
@@ -2273,7 +2273,7 @@ class _EmptyRecording extends StatelessWidget {
               ? (recording.provider == SttProvider.apple
                     ? 'Download and prepare speech languages in Settings'
                     : 'Configure ${recording.provider.label} in Settings')
-              : recording.provider == SttProvider.moss
+              : !recording.provider.isLive
               ? 'Text is generated after recording ends'
               : 'Start speaking and the text will appear here')
         : !local

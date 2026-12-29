@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../ai/ai_client.dart';
 import '../ai/stt_types.dart';
+import '../ai/whisper_stt.dart';
 import '../ai/speech_provider.dart';
 
 /// Lightweight JSON settings for speech providers and recording preferences.
@@ -72,6 +73,12 @@ class AppSettings {
     this.claudeApiKey,
     this.aiProvider = AiProvider.claude,
     this.claudeModel = ClaudeModel.opus,
+    this.openAiApiKey,
+    this.geminiApiKey,
+    this.openAiModel = OpenAiModel.sol,
+    this.geminiModel = GeminiModel.helium,
+    this.whisperHost = WhisperHost.groq,
+    this.groqApiKey,
     this.autoTranscribe = true,
     this.autoRealtime = true,
     this.autoActions = true,
@@ -91,6 +98,12 @@ class AppSettings {
   final String? claudeApiKey;
   final AiProvider aiProvider;
   final ClaudeModel claudeModel;
+  final String? openAiApiKey;
+  final String? geminiApiKey;
+  final OpenAiModel openAiModel;
+  final GeminiModel geminiModel;
+  final WhisperHost whisperHost;
+  final String? groqApiKey;
 
   /// Null means an existing install has not selected a provider yet.
   final SttProvider? speechProvider;
@@ -143,6 +156,12 @@ class AppSettings {
       claudeApiKey: clearClaude ? null : (claudeApiKey ?? this.claudeApiKey),
       aiProvider: aiProvider ?? this.aiProvider,
       claudeModel: claudeModel ?? this.claudeModel,
+      openAiApiKey: openAiApiKey,
+      geminiApiKey: geminiApiKey,
+      openAiModel: openAiModel,
+      geminiModel: geminiModel,
+      whisperHost: whisperHost,
+      groqApiKey: groqApiKey,
       autoTranscribe: autoTranscribe ?? this.autoTranscribe,
       autoRealtime: autoRealtime ?? this.autoRealtime,
       autoActions: autoActions ?? this.autoActions,
@@ -170,6 +189,14 @@ class AppSettings {
       'claudeApiKey': claudeApiKey,
     'aiProvider': aiProvider.name,
     'claudeModel': claudeModel.id,
+    if (openAiApiKey != null && openAiApiKey!.isNotEmpty)
+      'openAiApiKey': openAiApiKey,
+    if (geminiApiKey != null && geminiApiKey!.isNotEmpty)
+      'geminiApiKey': geminiApiKey,
+    'openAiModel': openAiModel.id,
+    'geminiModel': geminiModel.id,
+    'whisperHost': whisperHost.name,
+    if (groqApiKey != null && groqApiKey!.isNotEmpty) 'groqApiKey': groqApiKey,
     'autoTranscribe': autoTranscribe,
     'autoRealtime': autoRealtime,
     'autoActions': autoActions,
@@ -211,6 +238,12 @@ class AppSettings {
               ? AiProvider.deepSeek
               : AiProvider.claude),
       claudeModel: ClaudeModel.parse(map['claudeModel']),
+      openAiApiKey: _str(map['openAiApiKey']),
+      geminiApiKey: _str(map['geminiApiKey']),
+      openAiModel: OpenAiModel.parse(map['openAiModel']),
+      geminiModel: GeminiModel.parse(map['geminiModel']),
+      whisperHost: WhisperHost.parse(map['whisperHost']),
+      groqApiKey: _str(map['groqApiKey']),
       autoTranscribe: map['autoTranscribe'] != false,
       autoRealtime: map['autoRealtime'] != false,
       autoActions: map['autoActions'] != false,

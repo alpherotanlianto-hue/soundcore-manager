@@ -17,7 +17,7 @@ This is an unofficial app. It is not made or endorsed by Anker or soundcore.
 
 - **Record and sync**: control the recorder and transfer its recordings over Bluetooth or Wi-Fi.
 - **Transcripts that follow along**: speakers are separated, and the text scrolls and highlights word by word during playback.
-- **AI summaries and chat**: ask questions about a recording, with Claude or DeepSeek. Chats are saved.
+- **AI summaries and chat**: ask questions about a recording, with Claude, OpenAI, Gemini or DeepSeek. Chats are saved.
 - **To-do inbox**: tasks and dates found in recordings can be added to your calendar or sent to another AI app.
 - **Automatic names**: recordings are named after the calendar event at that time, or their topic.
 - **Export**: MP3, Excel or the original audio.
@@ -40,8 +40,8 @@ Transcription and AI features use your own API keys, entered in **Settings**:
 
 | Feature | Service |
 |---|---|
-| Transcription | Soniox, MOSS, or Apple on-device speech (iOS 26 or later) |
-| Summaries, chat, to-dos, names | Claude or DeepSeek |
+| Transcription | Soniox, Whisper (run by Groq or OpenAI), MOSS, or Apple on-device speech (iOS 26 or later) |
+| Summaries, chat, to-dos, names | Claude, OpenAI, Gemini or DeepSeek |
 
 Audio or text is sent to the service you choose when you use these features.
 

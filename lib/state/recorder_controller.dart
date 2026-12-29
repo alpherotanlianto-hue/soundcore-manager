@@ -14,6 +14,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../ai/soniox_stt.dart';
+import '../ai/whisper_stt.dart';
 import '../ai/moss_stt.dart';
 import '../ai/soniox_stt_stream.dart';
 import '../ai/soniox_languages.dart';
@@ -86,6 +87,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     AppleSpeechService? appleSpeech,
     SonioxSttService? sonioxSpeech,
     MossSttService? mossSpeech,
+    WhisperSttService? whisperSpeech,
     SummaryService? summaryService,
     ChatService? chatService,
     ActionService? actionService,
@@ -97,6 +99,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
        _appleSpeech = appleSpeech ?? AppleSpeechService(),
        _sonioxStt = sonioxSpeech ?? SonioxSttService(),
        _mossStt = mossSpeech ?? MossSttService(),
+       _whisperStt = whisperSpeech ?? WhisperSttService(),
        _summaryService = summaryService ?? SummaryService(),
        _chatService = chatService ?? ChatService(),
        _persistedDeviceLoader = persistedDeviceLoader ?? DeviceStore.load,
@@ -339,7 +342,47 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  Future<void> _enqueueMossRecording(
+  /// Company that runs Whisper, and the key for Groq. OpenAI uses the same key
+  /// as the AI features.
+  WhisperHost whisperHost = WhisperHost.groq;
+  String? groqApiKey;
+
+  String? get _whisperKey => switch (whisperHost) {
+    WhisperHost.groq => groqApiKey,
+    WhisperHost.openAi => aiConfig.openAiApiKey,
+  };
+
+  void setWhisperHost(WhisperHost host) {
+    whisperHost = host;
+    notifyListeners();
+    unawaited(_persistSettings());
+  }
+
+  void setGroqApiKey(String? key) {
+    groqApiKey = key;
+    notifyListeners();
+    unawaited(_persistSettings());
+  }
+
+  /// Recordings already handed to Whisper; a stop can be reported repeatedly.
+  final Set<String> _whisperStarted = {};
+
+  Future<void> _transcribeWithWhisper(
+    _SpeechConfiguration config,
+    String path,
+  ) async {
+    if (!_whisperStarted.add(_recordingKey(path: path))) return;
+    // One recording is processed at a time.
+    while (!_disposed && fileProcessingBusy) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    if (_disposed) return;
+    final current = recordingView(RecordingReference(path: path)).path ?? path;
+    await _transcribeFile(current, config);
+  }
+
+  /// Transcribes a finished take with a service that has no live mode.
+  Future<void> _enqueueFinishedRecording(
     _RecordingSession owner,
     String path,
   ) async {
@@ -348,10 +391,13 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
         owner.paused ||
         !owner.ended ||
         _finalizingRecordings.contains(_recordingKey(path: path)) ||
-        owner.configuration.provider != SttProvider.moss ||
+        owner.configuration.provider.isLive ||
         !owner.configuration.enabled ||
         !_isConfigured(owner.configuration)) {
       return;
+    }
+    if (owner.configuration.provider == SttProvider.whisper) {
+      return _transcribeWithWhisper(owner.configuration, path);
     }
     try {
       await _mossJobs.enqueue(
@@ -373,10 +419,16 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
       AiConfig(
         provider: s.aiProvider,
         claudeModel: s.claudeModel,
+        openAiModel: s.openAiModel,
+        geminiModel: s.geminiModel,
         claudeApiKey: s.claudeApiKey,
+        openAiApiKey: s.openAiApiKey,
+        geminiApiKey: s.geminiApiKey,
         deepSeekApiKey: s.deepSeekApiKey,
       ),
     );
+    whisperHost = s.whisperHost;
+    groqApiKey = s.groqApiKey;
     autoTranscribe = s.autoTranscribe;
     autoRealtime = s.autoRealtime;
     autoActions = s.autoActions;
@@ -404,7 +456,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
       appleSupported: appleCapabilities.supported,
       sonioxConfigured: _sonioxStt.isConfigured,
     );
-    if (speechProvider == SttProvider.moss ||
+    if (!speechProvider.isLive ||
         (speechProvider == SttProvider.apple &&
             sttMode == SttDisplayMode.conversation)) {
       sttMode = SttDisplayMode.transcription;
@@ -424,6 +476,12 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
         claudeApiKey: aiConfig.claudeApiKey,
         aiProvider: aiConfig.provider,
         claudeModel: aiConfig.claudeModel,
+        openAiApiKey: aiConfig.openAiApiKey,
+        geminiApiKey: aiConfig.geminiApiKey,
+        openAiModel: aiConfig.openAiModel,
+        geminiModel: aiConfig.geminiModel,
+        whisperHost: whisperHost,
+        groqApiKey: groqApiKey,
         autoTranscribe: autoTranscribe,
         autoRealtime: autoRealtime,
         autoActions: autoActions,
@@ -525,7 +583,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
   void setSpeechProvider(SttProvider provider) {
     if (provider == speechProvider) return;
     speechProvider = provider;
-    if (provider == SttProvider.moss ||
+    if (!provider.isLive ||
         (provider == SttProvider.apple &&
             sttMode == SttDisplayMode.conversation)) {
       sttMode = SttDisplayMode.transcription;
@@ -551,7 +609,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     targetLanguage: translationTargetLanguage,
     ownerLanguage: ownerLanguage,
     guestLanguage: guestLanguage,
-    mode: speechProvider == SttProvider.moss
+    mode: !speechProvider.isLive
         ? SttDisplayMode.transcription
         : sttMode,
     enabled: autoTranscribe,
@@ -559,6 +617,8 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     appleTranslationReady: appleTranslationAvailable,
     sonioxKey: _sonioxStt.apiKey,
     mossKey: _mossStt.apiKey,
+    whisperKey: _whisperKey,
+    whisperHost: whisperHost,
   );
 
   _RecordingSession? get _currentRecording =>
@@ -578,6 +638,8 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
       ? config.appleReady && config.sourceLanguage.isNotEmpty
       : config.provider == SttProvider.moss
       ? config.mossKey?.isNotEmpty == true
+      : config.provider == SttProvider.whisper
+      ? config.whisperKey?.isNotEmpty == true
       : config.sonioxKey?.isNotEmpty == true;
   bool get _activeSttConfigured => _isConfigured(_activeConfiguration);
   bool get _activeAutoTranscribe => _activeConfiguration.enabled;
@@ -820,6 +882,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
 
   String _speechErrorMessage(Object error) {
     if (error is MossException) return error.message;
+    if (error is WhisperException) return error.message;
     final code = error is PlatformException ? error.code : error.toString();
     return switch (code) {
       'unsupported' => 'This device does not support on-device processing. Choose a cloud speech service in Settings.',
@@ -1116,7 +1179,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
           unawaited(
             _convertExportToWav(s.path!).whenComplete(() {
               _finalizingRecordings.remove(key);
-              unawaited(_enqueueMossRecording(owner, s.path!));
+              unawaited(_enqueueFinishedRecording(owner, s.path!));
               notifyListeners();
             }),
           );
@@ -1153,9 +1216,9 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
           final owner = _sessionForReference(
             RecordingReference(path: finishedPath),
           );
-          if (owner?.configuration.provider == SttProvider.moss) {
-            owner!.finalizing = false;
-            unawaited(_enqueueMossRecording(owner, finishedPath));
+          if (owner != null && !owner.configuration.provider.isLive) {
+            owner.finalizing = false;
+            unawaited(_enqueueFinishedRecording(owner, finishedPath));
           }
           notifyListeners();
         }),
@@ -1430,7 +1493,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Live BLE Opus frame → PCM16 → provider WS STT (when auto-transcribe on).
   void _onRealtimeOpusFrame(Uint8List frame) {
-    if (_activeConfiguration.provider == SttProvider.moss ||
+    if (!_activeConfiguration.provider.isLive ||
         !_activeAutoTranscribe ||
         !_activeSttConfigured ||
         _recordWireStatus == 2) {
@@ -1467,13 +1530,13 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Prefer PCM WS when decode works; false after hard stream failure → Ogg batch.
   bool get _streamSttPreferred =>
-      _activeConfiguration.provider != SttProvider.moss &&
+      _activeConfiguration.provider.isLive &&
       _preferStreamStt &&
       _opusPcm.isReady &&
       _activeAutoTranscribe;
 
   Future<bool> _ensureStreamStt({bool force = false}) async {
-    if (_activeConfiguration.provider == SttProvider.moss ||
+    if (!_activeConfiguration.provider.isLive ||
         !_activeAutoTranscribe ||
         !_activeSttConfigured ||
         !_preferStreamStt) {
@@ -2356,7 +2419,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void setSttMode(SttDisplayMode mode) {
-    if (speechProvider == SttProvider.moss &&
+    if (!speechProvider.isLive &&
         mode != SttDisplayMode.transcription) {
       return;
     }
@@ -2443,7 +2506,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     if (previous != null) {
       _snapshotLiveText();
       previous.active = false;
-      if (previous.configuration.provider == SttProvider.moss) {
+      if (!previous.configuration.provider.isLive) {
         previous.paused = false;
         previous.ended = true;
       }
@@ -2452,7 +2515,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
       if (previous.path != null &&
           !realtimeState.active &&
           !_finalizingRecordings.contains(_recordingKey(path: previous.path))) {
-        unawaited(_enqueueMossRecording(previous, previous.path!));
+        unawaited(_enqueueFinishedRecording(previous, previous.path!));
       }
     }
     final config = _settingsConfiguration;
@@ -2558,6 +2621,14 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
         settings.provider == SttProvider.apple && sourceLanguage != null
         ? settings.withSourceLanguage(sourceLanguage.trim())
         : settings;
+    await _transcribeFile(path, config, prepareLanguages: prepareLanguages);
+  }
+
+  Future<void> _transcribeFile(
+    String path,
+    _SpeechConfiguration config, {
+    bool prepareLanguages = false,
+  }) async {
     final key = _recordingKey(path: path);
     if (fileProcessingBusy ||
         _isRecordingAudioLocked(fileIdFromPath(path), path)) {
@@ -2633,7 +2704,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
         final sourceLanguage = config.provider == SttProvider.apple
             ? config.sourceLanguage
             : result.language ?? config.sourceLanguage;
-        if (config.provider == SttProvider.soniox &&
+        if (config.provider != SttProvider.apple &&
             result.segments.isNotEmpty) {
           await _finalizeSonioxSegments(
             path: currentPath,
@@ -2792,9 +2863,21 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
         onProgress: onProgress,
       );
     }
+    final language = config.sourceLanguage == 'auto'
+        ? null
+        : config.sourceLanguage;
+    if (config.provider == SttProvider.whisper) {
+      return _whisperStt.transcribePath(
+        path,
+        host: config.whisperHost,
+        apiKey: config.whisperKey!.trim(),
+        language: language,
+        onProgress: onProgress,
+      );
+    }
     return _sonioxStt.transcribePath(
       path,
-      language: config.sourceLanguage == 'auto' ? null : config.sourceLanguage,
+      language: language,
       onProgress: onProgress,
     );
   }
@@ -3052,6 +3135,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
   /// Decoded Opus frames in the current session (diagnostics).
   int pcmFramesDecoded = 0;
   final SonioxSttService _sonioxStt;
+  final WhisperSttService _whisperStt;
   final MossSttService _mossStt;
   final SummaryService _summaryService;
   final ChatService _chatService;
@@ -3886,20 +3970,20 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
 
     if (active) {
       // New take after a full stop (not pause→resume): wipe live draft UI.
-      final mossResume =
+      final finishedOnlyResume =
           prevWire == 2 &&
-          _currentRecording?.configuration.provider == SttProvider.moss &&
+          _currentRecording?.configuration.provider.isLive == false &&
           (fileId == null ||
               _currentRecording?.fileId == null ||
               _currentRecording?.fileId == fileId);
-      final mossNewFile =
-          _currentRecording?.configuration.provider == SttProvider.moss &&
+      final finishedOnlyNewFile =
+          _currentRecording?.configuration.provider.isLive == false &&
           fileId != null &&
           _currentRecording?.fileId != null &&
           _currentRecording?.fileId != fileId;
       if (prevWire == 0 ||
-          mossNewFile ||
-          (source == 'app_start' && !mossResume)) {
+          finishedOnlyNewFile ||
+          (source == 'app_start' && !finishedOnlyResume)) {
         unawaited(_beginNewLiveTranscriptSession());
       }
       _bindCurrentRecording(fileId: fileId);
@@ -3952,7 +4036,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
       if (status == 0 && !realtimeState.active) {
         final owner = _currentRecording;
         if (owner?.path != null) {
-          unawaited(_enqueueMossRecording(owner!, owner.path!));
+          unawaited(_enqueueFinishedRecording(owner!, owner.path!));
         }
       }
       // Refresh inventory after hardware/app stop so Files tab shows the clip.
@@ -5703,6 +5787,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     unawaited(_player.dispose());
     unawaited(_realtime.dispose());
     _sonioxStt.dispose();
+    _whisperStt.dispose();
     actionInbox.dispose();
     recordingNames.dispose();
     _summaryService.dispose();
@@ -5728,6 +5813,8 @@ class _SpeechConfiguration {
     required this.appleTranslationReady,
     this.sonioxKey,
     this.mossKey,
+    this.whisperKey,
+    this.whisperHost = WhisperHost.groq,
   });
   final SttProvider provider;
   final String sourceLanguage;
@@ -5740,6 +5827,8 @@ class _SpeechConfiguration {
   final bool appleTranslationReady;
   final String? sonioxKey;
   final String? mossKey;
+  final String? whisperKey;
+  final WhisperHost whisperHost;
 
   _SpeechConfiguration withSourceLanguage(String source) =>
       _SpeechConfiguration(
@@ -5754,6 +5843,8 @@ class _SpeechConfiguration {
         appleTranslationReady: appleTranslationReady,
         sonioxKey: sonioxKey,
         mossKey: mossKey,
+        whisperKey: whisperKey,
+        whisperHost: whisperHost,
       );
 
   _SpeechConfiguration withMode(SttDisplayMode newMode) =>
@@ -5769,6 +5860,8 @@ class _SpeechConfiguration {
         appleTranslationReady: appleTranslationReady,
         sonioxKey: sonioxKey,
         mossKey: mossKey,
+        whisperKey: whisperKey,
+        whisperHost: whisperHost,
       );
 }
 

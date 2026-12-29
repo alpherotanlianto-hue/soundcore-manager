@@ -36,7 +36,7 @@ State management is **Provider / ChangeNotifier**. `RecorderController` (`lib/st
 
 ```
 lib/
-├── ai/        # STT (Soniox streaming/batch, Apple device speech, MOSS), ai_client (Claude/DeepSeek), chat, summary, transcript cleaner/segment
+├── ai/        # STT (Soniox streaming/batch, Whisper, Apple device speech, MOSS), ai_client (Claude/OpenAI/Gemini/DeepSeek), chat, summary, transcript cleaner/segment
 ├── audio/     # Ogg/Opus mux, Opus→PCM decode, duration, highlights
 ├── ble/       # scan/advert parsing, GATT (ble_service), offline file pull, realtime audio stream, UUIDs
 ├── crypto/    # ECDH/AES session, 0B/8B binding auth, btsnoop key extraction
@@ -63,11 +63,13 @@ lib/
 - **DeepSeek JSON**: it may leave dates and times unquoted (`"date":2026-12-30`); `ActionService.parse` repairs that.
 - **Chat replies**: earlier answers are sent back as the same JSON the model must write; as plain text they made DeepSeek return unusable replies. Answers may use only `**bold**`, `==highlight==`, `## ` headings and lists, drawn by `lib/ui/widgets/formatted_answer.dart`.
 - **Following playback**: `readingParts` (`lib/ai/transcript_segment.dart`) splits long segments into paragraphs that fit the screen, shorter for larger text and for Chinese. Only transcripts with real word times colour the spoken word; those made before 26 Dec 2026 have none until "Transcribe again" is used.
-- **Uploads for transcription**: `lib/audio/upload_audio.dart` compresses large WAVs to Opus first (132 MB to 6 MB); uncompressed, they timed out on mobile data. Only Soniox uses it, MOSS does not yet.
+- **Uploads for transcription**: `lib/audio/upload_audio.dart` compresses large WAVs to Opus first (132 MB to 6 MB); uncompressed, they timed out on mobile data. Soniox and Whisper use it, MOSS does not yet.
 - **Bluetooth downloads** (`lib/ble/ble_file_pull.dart`): data collects in `<id>.opus.part`, which is kept when a transfer stops and continued later. The offset in `1A/07` counts 166 bytes per frame, not the 160 bytes of audio (`OfflineFileEntry.transportOffset`); a wrong one returns garbage sequence numbers.
 - **Per-packet work**: audio arrives at up to 300 packets a second on the main thread. Never call `notifyListeners`, log or run a regex for each one; that froze the app and cut downloads to 2 KB/s (now 40-50). `AppTheme.light`/`dark` must stay cached, a new `ThemeData` redraws the whole app.
 - **Background transfers (Android)**: Back must not close the activity (`MainActivity.setFrameworkHandlesBack`), because that ends the Flutter engine and the Bluetooth link. With the screen off Android only runs scans that have a service filter.
-- **AI text features**: `lib/ai/ai_client.dart` sends every summary, chat and cleanup request, to Claude (raw HTTP, streamed, JSON schema) or DeepSeek. Provider, model and keys come from Settings as one `AiConfig`.
+- **AI text features**: `lib/ai/ai_client.dart` sends every summary, chat and cleanup request, to Claude, OpenAI or Gemini (raw HTTP, streamed, JSON schema) or DeepSeek. Provider, model and keys come from Settings as one `AiConfig`. A 503/529 is retried once. Gemini's free keys only work with Helium and Hydrogen.
+- **Whisper** (`lib/ai/whisper_stt.dart`): runs on Groq (default) or OpenAI, which switches `whisper-1` off on 26 February 2027. Only after a recording ends (`SttProvider.isLive` is false), with word times but no speakers. Files over 24 MB are sent as one-hour parts.
+- **Service logos** (`lib/ui/widgets/service_logo.dart`): SVG path data from Lobe Icons (MIT, keep the notice), drawn by a small parser.
 - **Background sync**: `RecordingSyncService.kt` is a foreground service; its notification strings were translated to English ("Recording sync", "Soundcore", "Syncing recordings in the background").
 - Android Kotlin lives in `android/app/src/main/kotlin/com/anker/anker_recorder/` (only `MainActivity.kt` + `RecordingSyncService.kt`).
 - Protocol details (service/characteristic UUIDs, command words, crypto flow) are in `PROTOCOL.md` and `README.md` (both in Chinese).

@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'support/moss_fakes.dart';
+import 'package:anker_recorder/ai/transcript_segment.dart';
+import 'package:anker_recorder/ai/whisper_stt.dart';
 import 'package:anker_recorder/ai/moss_stt.dart';
 import 'package:anker_recorder/state/moss_jobs.dart';
 import 'dart:io';
@@ -118,6 +120,65 @@ void main() {
       );
     },
   );
+
+  test('Whisper transcribes once after the stop, with the settings of that '
+      'recording', () async {
+    final directory = await Directory.systemTemp.createTemp('whisper-stop-');
+    addTearDown(() => directory.delete(recursive: true));
+    final file = File('${directory.path}/204.wav');
+    await file.writeAsBytes([1, 2, 3]);
+    final whisper = _Whisper();
+    final ble = _Ble();
+    final soniox = _Soniox();
+    final c = RecorderController(
+      loadPersistedState: false,
+      ble: ble,
+      whisperSpeech: whisper,
+      sonioxSpeech: soniox,
+      appleSpeech: _Apple(),
+    )
+      ..speechProvider = SttProvider.whisper
+      ..groqApiKey = 'first';
+    addTearDown(c.dispose);
+    await c.startRecord();
+    c.handleRealtimeStateForTesting(
+      RealtimeStreamState(
+        active: true,
+        fileId: 204,
+        path: file.path,
+        bytesReceived: 320,
+      ),
+    );
+    c.handleRealtimeOpusFrameForTesting(Uint8List(160));
+    expect(c.pcmFramesDecoded, 0);
+    expect(whisper.keys, isEmpty);
+    c.setSpeechProvider(SttProvider.apple);
+    c.setGroqApiKey('second');
+    ble.stopRecording();
+    await Future<void>.delayed(Duration.zero);
+    final stopped = RealtimeStreamState(
+      fileId: 204,
+      path: file.path,
+      bytesReceived: 320,
+    );
+    c.handleRealtimeStateForTesting(stopped);
+    c.handleRealtimeStateForTesting(stopped);
+    final ref = RecordingReference(path: file.path);
+    await settleUntil(() => c.recordingView(ref).text.isNotEmpty);
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    expect(whisper.keys, ['first']);
+    expect(soniox.fileCalls, 0);
+    expect(c.recordingView(ref).provider, SttProvider.whisper);
+    expect(c.recordingView(ref).text, contains('Hello there'));
+
+    // Asking again uses the current settings; a failure keeps the text.
+    c.setSpeechProvider(SttProvider.whisper);
+    whisper.error = const WhisperException('Groq rejected the API key.');
+    await c.transcribeLocalFile(file.path);
+    expect(whisper.keys, ['first', 'second']);
+    expect(c.recordingView(ref).error, 'Groq rejected the API key.');
+    expect(c.recordingView(ref).text, contains('Hello there'));
+  });
 
   test('MOSS paused take is not submitted until a full stop', () async {
     final directory = await Directory.systemTemp.createTemp('moss-pause-');
@@ -776,5 +837,34 @@ class _Stream implements SttStreamSession {
   @override
   Future<void> dispose() async {
     await _events.close();
+  }
+}
+
+class _Whisper extends WhisperSttService {
+  final keys = <String>[];
+  WhisperException? error;
+
+  @override
+  Future<SttResult> transcribePath(
+    String path, {
+    required WhisperHost host,
+    required String apiKey,
+    String? language,
+    SttFileProgressCallback? onProgress,
+  }) async {
+    keys.add(apiKey);
+    if (error case final error?) throw error;
+    return const SttResult(
+      text: 'Hello there',
+      segments: [
+        TranscriptSegment(
+          id: 0,
+          startMs: 0,
+          endMs: 900,
+          speaker: '',
+          text: 'Hello there',
+        ),
+      ],
+    );
   }
 }
