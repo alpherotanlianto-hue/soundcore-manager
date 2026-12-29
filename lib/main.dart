@@ -7,6 +7,7 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:provider/provider.dart';
 
+import 'ai/offline_models.dart';
 import 'state/recorder_controller.dart';
 import 'platform/recording_shortcut_service.dart';
 import 'theme/app_theme.dart';
@@ -33,7 +34,11 @@ Future<void> main() async {
   }
   // The plugin logs every packet by default, which slows down transfers.
   unawaited(FlutterBluePlus.setLogLevel(LogLevel.warning));
-  final controller = RecorderController();
+  final controller = RecorderController(
+    offlineModels: offlineSpeechIncluded
+        ? OfflineModelStore(folder: offlineModelFolder)
+        : null,
+  );
   runApp(SoundcoreManagerApp(controller: controller));
   unawaited(
     RecordingShortcutService.instance.initialize(

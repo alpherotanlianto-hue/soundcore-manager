@@ -19,6 +19,17 @@ This is an unofficial app. It is not made or endorsed by Anker or soundcore.
 
 You need an Android phone (Android 7 or later) and a soundcore Work (D3200) recorder. You don't need a GitHub account or a computer.
 
+**Want transcripts without the internet?** There is a second version, **soundcore Offline**, on the [releases page](https://github.com/alpherotanlianto-hue/soundcore-manager/releases). It is being tested. It does everything the normal app does and can also turn speech into text on the phone itself: free, private and without a key. You download the speech model once in the app (376 MB, or 161 MB for a simpler one).
+
+| | Online services (both versions) | On the phone (offline version) |
+|---|---|---|
+| Speed | Minutes | About as long as the recording |
+| Accuracy | Best | Good for clear speech, weaker with noise |
+| Speaker names, text while recording | Yes, with Soniox | No |
+| Audio leaves the phone | Yes | No |
+
+You can install both. They are separate apps, so each keeps its own recordings and settings, and only one can be connected to the recorder at a time.
+
 ### 1. Install it
 
 1. Open this page on your phone and tap the download link above.
@@ -81,6 +92,9 @@ flutter pub get
 flutter run          # run on a connected device
 flutter build apk    # build for Android
 flutter test         # run the tests
+
+# The version with offline transcription, installed as a separate app
+flutter build apk --target-platform android-arm64 --dart-define=OFFLINE_SPEECH=true
 ```
 
 On a Mac, `scripts/` has helpers for macOS and iOS builds.
@@ -91,14 +105,15 @@ Transcription and AI features use your own API keys, entered in **Settings**:
 
 | Feature | Service |
 |---|---|
-| Transcription | Soniox, Whisper (run by Groq or OpenAI), MOSS, or Apple on-device speech (iOS 26 or later) |
+| Transcription | Soniox, Whisper (run by Groq or OpenAI), MOSS, Whisper on the phone (offline version), or Apple on-device speech (iOS 26 or later) |
 | Summaries, chat, to-dos, names | Claude, OpenAI, Gemini or DeepSeek |
 
 Audio or text is sent to the service you choose when you use these features.
 
 ## Known limits
 
-- OpenAI and Whisper have only been covered by automated tests so far, not used with a real account.
+- Offline transcription has been tried on one phone (Snapdragon 7s Gen 2, 8 GB of memory). Phones with less memory may not manage it.
+- OpenAI and Whisper through Groq or OpenAI have only been covered by automated tests so far, not used with a real account.
 - This version is tested on an Android phone. The iOS and macOS versions have not been tested with the latest changes.
 - Key binding for recorder firmware `03.56` and later has only been covered by unit tests, not confirmed on a device.
 
@@ -110,4 +125,4 @@ The recorder's Bluetooth protocol is described in [`PROTOCOL.md`](PROTOCOL.md) (
 
 [MIT](LICENSE). Includes code from [Soundcore](https://github.com/tacshi/Soundcore) by Rocky Shi, also under the MIT License.
 
-The app includes [FFmpeg](https://ffmpeg.org) through [ffmpeg_kit_flutter_new_audio](https://pub.dev/packages/ffmpeg_kit_flutter_new_audio), under the LGPL 3.0.
+The app includes [FFmpeg](https://ffmpeg.org) through [ffmpeg_kit_flutter_new_audio](https://pub.dev/packages/ffmpeg_kit_flutter_new_audio), under the LGPL 3.0. Offline transcription uses [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache 2.0) with OpenAI's [Whisper](https://github.com/openai/whisper) models and [Silero VAD](https://github.com/snakers4/silero-vad) (both MIT).

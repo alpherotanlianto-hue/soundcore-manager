@@ -1,8 +1,17 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// Flutter passes every --dart-define in Base64, separated by commas.
+val offlineSpeech =
+    (project.findProperty("dart-defines") as String?)
+        .orEmpty()
+        .split(",")
+        .any { String(Base64.getDecoder().decode(it)) == "OFFLINE_SPEECH=true" }
 
 android {
     namespace = "com.anker.anker_recorder"
@@ -23,6 +32,23 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["appLabel"] = "soundcore work AI"
+        if (offlineSpeech) {
+            // Its own ID, so that both versions can be installed together.
+            applicationIdSuffix = ".offline"
+            manifestPlaceholders["appLabel"] = "soundcore Offline"
+        }
+    }
+
+    packaging {
+        jniLibs {
+            if (offlineSpeech) {
+                // Released for 64-bit ARM phones only.
+                excludes += listOf("lib/armeabi-v7a/**", "lib/x86/**", "lib/x86_64/**")
+            } else {
+                excludes += listOf("lib/*/libsherpa-onnx*.so", "lib/*/libonnxruntime.so")
+            }
+        }
     }
 
     buildTypes {

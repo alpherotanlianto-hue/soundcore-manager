@@ -146,13 +146,16 @@ class ServiceLogo extends StatelessWidget {
 
   /// Services without a logo in the icon set get a plain icon.
   ServiceLogo.speech(SttProvider provider, {super.key, this.size = 22})
-    : _shape = provider == SttProvider.whisper ? _openAi : null,
+    : _shape =
+          provider == SttProvider.whisper || provider == SttProvider.offline
+          ? _openAi
+          : null,
       _color = null,
       _icon = switch (provider) {
         SttProvider.apple => Icons.apple,
         SttProvider.soniox => Icons.graphic_eq_rounded,
         SttProvider.moss => Icons.multitrack_audio_rounded,
-        SttProvider.whisper => null,
+        SttProvider.whisper || SttProvider.offline => null,
       };
 
   ServiceLogo.whisperHost(WhisperHost host, {super.key, this.size = 22})

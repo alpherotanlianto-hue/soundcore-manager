@@ -14,6 +14,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../ai/soniox_stt.dart';
+import '../ai/offline_models.dart';
+import '../ai/offline_whisper.dart';
 import '../ai/whisper_stt.dart';
 import '../ai/moss_stt.dart';
 import '../ai/soniox_stt_stream.dart';
@@ -88,6 +90,8 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     SonioxSttService? sonioxSpeech,
     MossSttService? mossSpeech,
     WhisperSttService? whisperSpeech,
+    this.offlineModels,
+    OfflineWhisperService? offlineSpeech,
     SummaryService? summaryService,
     ChatService? chatService,
     ActionService? actionService,
@@ -100,11 +104,14 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
        _sonioxStt = sonioxSpeech ?? SonioxSttService(),
        _mossStt = mossSpeech ?? MossSttService(),
        _whisperStt = whisperSpeech ?? WhisperSttService(),
+       _offlineStt = offlineSpeech ?? OfflineWhisperService(),
        _summaryService = summaryService ?? SummaryService(),
        _chatService = chatService ?? ChatService(),
        _persistedDeviceLoader = persistedDeviceLoader ?? DeviceStore.load,
        _persistAuth = loadPersistedState {
     _observeLifecycle();
+    offlineModels?.addListener(notifyListeners);
+    unawaited(offlineModels?.load());
     _subs.add(
       _ble.scanResults.listen((list) {
         devices = list;
@@ -364,6 +371,22 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     unawaited(_persistSettings());
   }
 
+  /// The models on this device; null in the version without offline speech.
+  final OfflineModelStore? offlineModels;
+  OfflineModel offlineModel = OfflineModel.small;
+
+  void setOfflineModel(OfflineModel model) {
+    offlineModel = model;
+    notifyListeners();
+    unawaited(_persistSettings());
+  }
+
+  /// Speech services that this version of the app offers.
+  List<SttProvider> get speechProviders => [
+    for (final provider in SttProvider.values)
+      if (provider != SttProvider.offline || offlineModels != null) provider,
+  ];
+
   /// Recordings already handed to Whisper; a stop can be reported repeatedly.
   final Set<String> _whisperStarted = {};
 
@@ -396,7 +419,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
         !_isConfigured(owner.configuration)) {
       return;
     }
-    if (owner.configuration.provider == SttProvider.whisper) {
+    if (owner.configuration.provider != SttProvider.moss) {
       return _transcribeWithWhisper(owner.configuration, path);
     }
     try {
@@ -429,6 +452,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     );
     whisperHost = s.whisperHost;
     groqApiKey = s.groqApiKey;
+    offlineModel = s.offlineModel;
     autoTranscribe = s.autoTranscribe;
     autoRealtime = s.autoRealtime;
     autoActions = s.autoActions;
@@ -482,6 +506,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
         geminiModel: aiConfig.geminiModel,
         whisperHost: whisperHost,
         groqApiKey: groqApiKey,
+        offlineModel: offlineModel,
         autoTranscribe: autoTranscribe,
         autoRealtime: autoRealtime,
         autoActions: autoActions,
@@ -619,6 +644,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     mossKey: _mossStt.apiKey,
     whisperKey: _whisperKey,
     whisperHost: whisperHost,
+    offlineFiles: offlineModels?.filesOf(offlineModel),
   );
 
   _RecordingSession? get _currentRecording =>
@@ -640,6 +666,8 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
       ? config.mossKey?.isNotEmpty == true
       : config.provider == SttProvider.whisper
       ? config.whisperKey?.isNotEmpty == true
+      : config.provider == SttProvider.offline
+      ? config.offlineFiles != null
       : config.sonioxKey?.isNotEmpty == true;
   bool get _activeSttConfigured => _isConfigured(_activeConfiguration);
   bool get _activeAutoTranscribe => _activeConfiguration.enabled;
@@ -883,6 +911,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
   String _speechErrorMessage(Object error) {
     if (error is MossException) return error.message;
     if (error is WhisperException) return error.message;
+    if (error is OfflineWhisperException) return error.message;
     final code = error is PlatformException ? error.code : error.toString();
     return switch (code) {
       'unsupported' => 'This device does not support on-device processing. Choose a cloud speech service in Settings.',
@@ -2875,6 +2904,17 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
         onProgress: onProgress,
       );
     }
+    if (config.provider == SttProvider.offline) {
+      return BackgroundSyncService.during(
+        () => _offlineStt.transcribePath(
+          path,
+          files: config.offlineFiles!,
+          language: language,
+          onProgress: onProgress,
+          isCurrent: isCurrent,
+        ),
+      );
+    }
     return _sonioxStt.transcribePath(
       path,
       language: language,
@@ -3136,6 +3176,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
   int pcmFramesDecoded = 0;
   final SonioxSttService _sonioxStt;
   final WhisperSttService _whisperStt;
+  final OfflineWhisperService _offlineStt;
   final MossSttService _mossStt;
   final SummaryService _summaryService;
   final ChatService _chatService;
@@ -5788,6 +5829,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     unawaited(_realtime.dispose());
     _sonioxStt.dispose();
     _whisperStt.dispose();
+    offlineModels?.dispose();
     actionInbox.dispose();
     recordingNames.dispose();
     _summaryService.dispose();
@@ -5815,6 +5857,7 @@ class _SpeechConfiguration {
     this.mossKey,
     this.whisperKey,
     this.whisperHost = WhisperHost.groq,
+    this.offlineFiles,
   });
   final SttProvider provider;
   final String sourceLanguage;
@@ -5829,6 +5872,7 @@ class _SpeechConfiguration {
   final String? mossKey;
   final String? whisperKey;
   final WhisperHost whisperHost;
+  final OfflineModelFiles? offlineFiles;
 
   _SpeechConfiguration withSourceLanguage(String source) =>
       _SpeechConfiguration(
@@ -5845,6 +5889,7 @@ class _SpeechConfiguration {
         mossKey: mossKey,
         whisperKey: whisperKey,
         whisperHost: whisperHost,
+        offlineFiles: offlineFiles,
       );
 
   _SpeechConfiguration withMode(SttDisplayMode newMode) =>
@@ -5862,6 +5907,7 @@ class _SpeechConfiguration {
         mossKey: mossKey,
         whisperKey: whisperKey,
         whisperHost: whisperHost,
+        offlineFiles: offlineFiles,
       );
 }
 

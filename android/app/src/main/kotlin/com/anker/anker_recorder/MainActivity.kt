@@ -37,7 +37,7 @@ class MainActivity : AudioServiceActivity() {
             try {
                 when (call.method) {
                     "start" -> {
-                        RecordingSyncService.start(applicationContext)
+                        RecordingSyncService.start(applicationContext, call.arguments as? String)
                         result.success(null)
                     }
                     "stop" -> {

@@ -1,5 +1,6 @@
 package com.anker.anker_recorder
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,10 +8,12 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.util.Log
 
 class RecordingSyncService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
@@ -22,17 +25,37 @@ class RecordingSyncService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val notification = buildNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        val notification = buildNotification(
+            intent?.getStringExtra(EXTRA_TEXT) ?: "Syncing recordings in the background",
+        )
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification, serviceType())
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (error: RuntimeException) {
+            // Android refuses this in some states, for example when it restarts
+            // the service in the background. The app itself must keep running.
+            Log.w("RecordingSync", "Could not run in the background", error)
+            stopSelf()
         }
         return START_NOT_STICKY
+    }
+
+    /**
+     * Android 14 and later refuse the connected device type until the app may
+     * use Bluetooth, but offline transcription also works without a recorder.
+     */
+    private fun serviceType(): Int {
+        val mayConnect = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
+            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) ==
+            PackageManager.PERMISSION_GRANTED
+        return if (mayConnect) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        } else {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -71,7 +94,7 @@ class RecordingSyncService : Service() {
         manager.createNotificationChannel(channel)
     }
 
-    private fun buildNotification(): Notification {
+    private fun buildNotification(text: String): Notification {
         val openApp = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
@@ -91,7 +114,7 @@ class RecordingSyncService : Service() {
         return builder
             .setSmallIcon(R.drawable.ic_sync_notification)
             .setContentTitle("Soundcore")
-            .setContentText("Syncing recordings in the background")
+            .setContentText(text)
             .setCategory(Notification.CATEGORY_SERVICE)
             .setContentIntent(contentIntent)
             .setOngoing(true)
@@ -103,9 +126,11 @@ class RecordingSyncService : Service() {
     companion object {
         private const val CHANNEL_ID = "recording_sync"
         private const val NOTIFICATION_ID = 3200
+        private const val EXTRA_TEXT = "text"
 
-        fun start(context: Context) {
+        fun start(context: Context, text: String?) {
             val intent = Intent(context, RecordingSyncService::class.java)
+                .putExtra(EXTRA_TEXT, text)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
             } else {

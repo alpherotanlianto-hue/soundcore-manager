@@ -2,6 +2,9 @@ enum SttProvider {
   apple('Apple On-device'),
   soniox('Soniox'),
   whisper('Whisper'),
+
+  /// Whisper on this device. Only in the offline version of the app.
+  offline('Whisper Offline'),
   moss('MOSS Pro');
 
   const SttProvider(this.label);

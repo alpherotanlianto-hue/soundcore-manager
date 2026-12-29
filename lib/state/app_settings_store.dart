@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../ai/ai_client.dart';
 import '../ai/stt_types.dart';
+import '../ai/offline_models.dart';
 import '../ai/whisper_stt.dart';
 import '../ai/speech_provider.dart';
 
@@ -79,6 +80,7 @@ class AppSettings {
     this.geminiModel = GeminiModel.helium,
     this.whisperHost = WhisperHost.groq,
     this.groqApiKey,
+    this.offlineModel = OfflineModel.small,
     this.autoTranscribe = true,
     this.autoRealtime = true,
     this.autoActions = true,
@@ -104,6 +106,7 @@ class AppSettings {
   final GeminiModel geminiModel;
   final WhisperHost whisperHost;
   final String? groqApiKey;
+  final OfflineModel offlineModel;
 
   /// Null means an existing install has not selected a provider yet.
   final SttProvider? speechProvider;
@@ -162,6 +165,7 @@ class AppSettings {
       geminiModel: geminiModel,
       whisperHost: whisperHost,
       groqApiKey: groqApiKey,
+      offlineModel: offlineModel,
       autoTranscribe: autoTranscribe ?? this.autoTranscribe,
       autoRealtime: autoRealtime ?? this.autoRealtime,
       autoActions: autoActions ?? this.autoActions,
@@ -196,6 +200,7 @@ class AppSettings {
     'openAiModel': openAiModel.id,
     'geminiModel': geminiModel.id,
     'whisperHost': whisperHost.name,
+    'offlineModel': offlineModel.id,
     if (groqApiKey != null && groqApiKey!.isNotEmpty) 'groqApiKey': groqApiKey,
     'autoTranscribe': autoTranscribe,
     'autoRealtime': autoRealtime,
@@ -244,6 +249,7 @@ class AppSettings {
       geminiModel: GeminiModel.parse(map['geminiModel']),
       whisperHost: WhisperHost.parse(map['whisperHost']),
       groqApiKey: _str(map['groqApiKey']),
+      offlineModel: OfflineModel.parse(map['offlineModel']),
       autoTranscribe: map['autoTranscribe'] != false,
       autoRealtime: map['autoRealtime'] != false,
       autoActions: map['autoActions'] != false,

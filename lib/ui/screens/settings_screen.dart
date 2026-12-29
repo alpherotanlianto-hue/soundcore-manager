@@ -7,6 +7,7 @@ import '../../ai/stt_types.dart';
 import '../../ai/moss_stt.dart';
 import '../../ai/apple_speech.dart';
 import '../../ai/soniox_languages.dart';
+import '../../ai/offline_models.dart';
 import '../../ai/whisper_stt.dart';
 import '../../state/app_settings_store.dart';
 import '../../state/recorder_controller.dart';
@@ -80,6 +81,8 @@ class SettingsScreen extends StatelessWidget {
                     _MossKeyField(controller: c)
                   else if (c.speechProvider == SttProvider.whisper)
                     _WhisperSettings(controller: c)
+                  else if (c.speechProvider == SttProvider.offline)
+                    _OfflineSettings(controller: c)
                   else
                     _AppleLanguageSettings(controller: c),
                   if (c.isLiveSession) ...[
@@ -340,7 +343,7 @@ class _ProviderSelector extends StatelessWidget {
   Widget build(BuildContext context) => ServiceChooser<SttProvider>(
     key: const ValueKey('speech-provider'),
     label: 'Speech service',
-    values: SttProvider.values,
+    values: controller.speechProviders,
     selected: controller.speechProvider,
     logo: ServiceLogo.speech,
     name: (provider) => provider.label,
@@ -408,6 +411,108 @@ class _WhisperSettings extends StatelessWidget {
     );
   }
 }
+
+class _OfflineSettings extends StatelessWidget {
+  const _OfflineSettings({required this.controller});
+  final RecorderController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final store = controller.offlineModels!;
+    final model = controller.offlineModel;
+    final downloading = store.downloading == model;
+    final note = TextStyle(
+      color: AppColors.textSecondary,
+      fontSize: 13,
+      height: 1.35,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DropdownButtonFormField<OfflineModel>(
+          key: const ValueKey('offline-model'),
+          initialValue: model,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Model'),
+          items: [
+            for (final option in OfflineModel.values)
+              DropdownMenuItem(
+                value: option,
+                child: Text(
+                  '${option.label} (${_megabytes(option.bytes)})',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+          ],
+          onChanged: (value) {
+            if (value != null) controller.setOfflineModel(value);
+          },
+        ),
+        const SizedBox(height: 8),
+        Text(model.advice, style: note),
+        const SizedBox(height: 14),
+        if (downloading) ...[
+          LinearProgressIndicator(value: store.progress, minHeight: 4),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                'Downloading ${(store.progress * 100).floor()}%',
+                style: note,
+              ),
+              TextButton(
+                onPressed: store.cancel,
+                child: const Text('Stop'),
+              ),
+            ],
+          ),
+        ] else if (store.isReady(model))
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text('Ready on this phone', style: note),
+              TextButton(
+                onPressed: controller.fileProcessingBusy
+                    ? null
+                    : () => store.delete(model),
+                child: const Text('Remove model'),
+              ),
+            ],
+          )
+        else
+          FilledButton.icon(
+            onPressed: store.downloading == null
+                ? () => store.download(model)
+                : null,
+            icon: const Icon(Icons.download_rounded),
+            label: Text('Download ${_megabytes(model.bytes)}'),
+          ),
+        if (store.error case final error?)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              error,
+              style: note.copyWith(color: AppColors.coral),
+            ),
+          ),
+        const SizedBox(height: 14),
+        _TranscriptLanguageSelector(controller: controller),
+        const SizedBox(height: 10),
+        Text(
+          'Audio stays on this phone and no key is needed. Choosing the '
+          'language gives better results than Auto. Text appears after the '
+          'recording ends, without speaker names. Long recordings take a '
+          'while and use battery.',
+          style: note,
+        ),
+      ],
+    );
+  }
+}
+
+String _megabytes(int bytes) => '${(bytes / 1000000).round()} MB';
 
 class _AppleLanguageSettings extends StatelessWidget {
   const _AppleLanguageSettings({required this.controller});
