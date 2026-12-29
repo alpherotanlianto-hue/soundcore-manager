@@ -19,6 +19,12 @@ class BleFilePullCancelled implements Exception {
   const BleFilePullCancelled();
 }
 
+/// The device keeps sending one recording, whatever is asked for. It does so
+/// while that recording is running or paused.
+class OtherRecordingOpen extends StateError {
+  OtherRecordingOpen(super.message);
+}
+
 /// The transfer ended early; what arrived is kept and can be continued.
 class _Interrupted implements Exception {
   const _Interrupted(this.reason);
@@ -341,8 +347,8 @@ class BleFilePull {
 
   static void _throwIfMismatchedHead(int? headId, int requestedId) {
     if (headId == null) return;
-    throw StateError(
-      'Device returned data for another file ($headId), not $requestedId.'
+    throw OtherRecordingOpen(
+      'Device returned data for another file ($headId), not $requestedId. '
       'Retry after the recording ends.',
     );
   }

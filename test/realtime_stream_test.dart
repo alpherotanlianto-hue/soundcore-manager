@@ -66,6 +66,32 @@ void main() {
     expect(await _export(fileId).exists(), isFalse);
   });
 
+  test('the file the recorder names during a start replaces a wrong one', () async {
+    const wrong = 1700000104;
+    const right = 1700000105;
+    final packets = StreamController<DecodedPacket>.broadcast();
+    final stream = RealtimeBleStream(
+      packets: packets.stream,
+      write: (_) async {},
+      crypto: DeviceCrypto(),
+    );
+    addTearDown(() async {
+      await stream.dispose();
+      await packets.close();
+      for (final id in [wrong, right]) {
+        if (await _export(id).exists()) await _export(id).delete();
+      }
+    });
+
+    final starting = stream.startForFile(wrong);
+    await stream.startForFile(right);
+    await starting;
+
+    expect(stream.state.active, isTrue);
+    expect(stream.state.fileId, right);
+    expect(await _export(wrong).exists(), isFalse);
+  });
+
   test('stopping before any audio arrives leaves no empty export', () async {
     const fileId = 1700000102;
     final packets = StreamController<DecodedPacket>.broadcast();

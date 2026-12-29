@@ -95,6 +95,15 @@ void main() {
     },
   );
 
+  test('a paused recording stops the backlog with one clear message', () async {
+    ble.openRecording = 999;
+    await startBacklog();
+    await _until(() => !controller.autoTransferActive);
+    expect(ble.downloads, [103]);
+    expect(controller.statusMessage, contains('last recording open'));
+    expect(controller.errorMessage, isNull);
+  });
+
   test(
     'manual request during backlog preparation reserves the BLE puller',
     () async {
@@ -206,6 +215,7 @@ class _Ble extends BleService {
   final _packets = StreamController<DecodedPacket>.broadcast();
   final downloads = <int>[];
   final failDownloads = <int>{};
+  int? openRecording;
 
   // The list reports 20 units per frame; finish() sends one 160-byte frame.
   void filePage(List<int> ids, {int listSize = 20}) {
@@ -278,7 +288,13 @@ class _Ble extends BleService {
       final id = readU32Le(Uint8List.fromList(frame), 13);
       downloads.add(id);
       if (failDownloads.contains(id)) throw StateError('BLE request failed');
-      _emit(0x07, Uint8List(10));
+      final open = openRecording;
+      _emit(
+        0x07,
+        open == null
+            ? Uint8List(10)
+            : (Uint8List(97)..setRange(9, 13, u32Le(open))),
+      );
     }
   }
 

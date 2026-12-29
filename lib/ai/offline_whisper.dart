@@ -328,11 +328,13 @@ List<SpeechSpan> joinSpeech(
 
 final _noise = RegExp(r'^\s*[\[(][^\])]*[\])]\s*$');
 
-/// Drops notes such as "[Music]" and phrases that Whisper repeats endlessly
+final _letters = RegExp(r'[\p{L}\p{N}]', unicode: true);
+
+/// Drops notes such as "[Music]", stray symbols and phrases that Whisper repeats endlessly
 /// when it cannot make out the speech.
 String cleanWhisperText(String raw) {
   final text = raw.trim();
-  if (_noise.hasMatch(text)) return '';
+  if (_noise.hasMatch(text) || !_letters.hasMatch(text)) return '';
   return text.replaceAllMapped(
     RegExp(r'(.{2,60}?)\1{4,}', dotAll: true),
     (match) => match.group(1)!,

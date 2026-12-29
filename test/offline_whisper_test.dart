@@ -98,6 +98,10 @@ void main() {
   test('endless repeats and sound notes are removed, normal text is not', () {
     expect(cleanWhisperText(' [Music] '), '');
     expect(cleanWhisperText('(suara musik)'), '');
+    expect(cleanWhisperText('\u0F3C \u0F3C'), '');
+    expect(cleanWhisperText('- ...'), '');
+    expect(cleanWhisperText('10'), '10');
+    expect(cleanWhisperText('好的'), '好的');
     expect(
       cleanWhisperText('Halo. ${'apa yang ada? ' * 8}'),
       startsWith('Halo. apa yang ada?'),

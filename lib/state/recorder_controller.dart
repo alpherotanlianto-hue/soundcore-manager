@@ -388,19 +388,27 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
   ];
 
   /// Recordings already handed to Whisper; a stop can be reported repeatedly.
-  final Set<String> _whisperStarted = {};
+  /// Recordings waiting for their turn, and the size of those already done.
+  final Set<String> _whisperWaiting = {};
+  final Map<String, int> _whisperStarted = {};
 
   Future<void> _transcribeWithWhisper(
     _SpeechConfiguration config,
     String path,
   ) async {
-    if (!_whisperStarted.add(_recordingKey(path: path))) return;
+    final key = _recordingKey(path: path);
+    if (!_whisperWaiting.add(key)) return;
     // One recording is processed at a time.
     while (!_disposed && fileProcessingBusy) {
       await Future<void>.delayed(const Duration(milliseconds: 500));
     }
+    _whisperWaiting.remove(key);
     if (_disposed) return;
     final current = recordingView(RecordingReference(path: path)).path ?? path;
+    // A take continued after Stop is longer and needs its text again.
+    final stat = FileStat.statSync(current);
+    if (_whisperStarted[key] == stat.size) return;
+    _whisperStarted[key] = stat.size;
     await _transcribeFile(current, config);
   }
 
@@ -409,10 +417,16 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     _RecordingSession owner,
     String path,
   ) async {
+    // Stop in the app only pauses the recorder, and a full stop may never come.
+    // MOSS waits for one because it charges for every upload.
+    if (owner.paused && owner.configuration.provider != SttProvider.moss) {
+      await Future<void>.delayed(const Duration(seconds: 4));
+      if (!owner.paused) return;
+    } else if (owner.paused || !owner.ended) {
+      return;
+    }
     if (_disposed ||
         owner.active ||
-        owner.paused ||
-        !owner.ended ||
         _finalizingRecordings.contains(_recordingKey(path: path)) ||
         owner.configuration.provider.isLive ||
         !owner.configuration.enabled ||
@@ -4131,9 +4145,10 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     if (curr != null && curr > 0) {
       fileId = curr;
     } else if (recording || info?.recording == true) {
-      // Fall back to newest offline entry (often the live file once listed).
-      if (list.files.isNotEmpty) {
-        fileId = list.files.first.fileId; // already sorted newest-first
+      // The live file has no end time yet. Any other entry is an older
+      // recording, and the page holds the oldest ones first.
+      for (final file in list.files) {
+        if (file.endTime == 0) fileId = file.fileId;
       }
     }
 
@@ -4141,6 +4156,12 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
       if (recording || info?.recording == true) {
         statusMessage = 'Waiting for recording to start…';
         notifyListeners();
+        // Normally the recorder announces the file by itself (1A/06).
+        _currentFileTimer?.cancel();
+        _currentFileTimer = Timer(const Duration(seconds: 2), () {
+          if (_disposed || !recording || realtimeState.active) return;
+          unawaited(_maybeStartAutoRealtime(reason: 'file unknown'));
+        });
       }
       return;
     }
@@ -4182,6 +4203,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
   final _sinceFileList = Stopwatch()..start();
   final List<OfflineFileEntry> _fileListPages = [];
   Timer? _fileListPageTimeout;
+  Timer? _currentFileTimer;
   Completer<void>? _fileRefreshDone;
   Timer? _fileRefreshTimeout;
 
@@ -4265,7 +4287,13 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
   void _handleFileListPage(OfflineFileList list) {
     _fileListPageTimeout?.cancel();
     if (!_loadingFileListPages) {
-      files = _sortFilesNewestFirst(list.files);
+      // A full page is only the oldest part of the list.
+      final older = list.fileCount < 10 ? const <OfflineFileEntry>[] : files;
+      files = _sortFilesNewestFirst(
+        {for (final file in [...older, ...list.files]) file.fileId: file}
+            .values
+            .toList(),
+      );
       statusMessage = '${files.length} recordings';
       _kickRealtimeFromFileList(list);
       _scheduleAutoTransferMissing();
@@ -4343,6 +4371,9 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     );
   }
 
+  static const _otherRecordingOpen =
+      'The recorder still holds the last recording open. End it on the recorder, or disconnect and connect again, to download others.';
+
   /// Catch up completed recordings over BLE without interrupting the current
   /// recording/realtime stream. Device and local lists remain newest-first.
   Future<void> _autoTransferMissingFiles() async {
@@ -4358,6 +4389,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     _autoTransferYieldRequested = false;
     notifyListeners();
     var exported = 0;
+    var blocked = false;
     final failed = <int>[];
     try {
       await _loadLocalExports(notify: false);
@@ -4413,6 +4445,10 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
           notifyListeners();
         } on BleFilePullCancelled {
           break;
+        } on OtherRecordingOpen {
+          // Every other file would get the same answer.
+          blocked = true;
+          break;
         } catch (error) {
           final dropped = !connected || !_ble.isConnected;
           // After a lost connection the transfer continues on reconnect.
@@ -4429,7 +4465,9 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
         errorMessage = '${failed.length} recordings failed to auto-transfer. They will retry after refresh.';
       }
       if (!_autoTransferYieldRequested) {
-        statusMessage = exported > 0
+        statusMessage = blocked
+            ? _otherRecordingOpen
+            : exported > 0
             ? 'Auto-transferred $exported recordings'
             : failed.isEmpty
             ? statusMessage
@@ -4520,6 +4558,9 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
       statusMessage = 'Downloaded ${file.title}';
     } on BleFilePullCancelled {
       statusMessage = 'Download cancelled';
+    } on OtherRecordingOpen {
+      errorMessage = _otherRecordingOpen;
+      statusMessage = 'Download failed';
     } catch (e) {
       errorMessage =
           'Download stopped. It continues where it left off when you retry.';
@@ -4914,6 +4955,8 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     }
     try {
       final wavPath = await conversion;
+      // A take continued after Stop is longer than before.
+      _localDurations.remove(wavPath);
       if (register) {
         _registerExportedPaths([wavPath]);
         if (errorMessage == 'Could not prepare playback; the recording is kept. Retry.') {
@@ -5814,6 +5857,7 @@ class RecorderController extends ChangeNotifier with WidgetsBindingObserver {
     _sttLifecycleRevision++;
     _postBindFileRefreshTimer?.cancel();
     _fileListPageTimeout?.cancel();
+    _currentFileTimer?.cancel();
     _recordingShortcutTimer?.cancel();
     _scanTimeoutTimer?.cancel();
     _boundReconnectTimer?.cancel();

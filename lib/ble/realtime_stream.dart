@@ -76,6 +76,7 @@ class RealtimeBleStream {
   int _received = 0;
   bool _decryptOn = false;
   bool _starting = false;
+  int? _startNext;
   bool _stopRequested = false;
   Duration _stopSettle = const Duration(seconds: 2);
   Timer? _idleFinalizeTimer;
@@ -111,7 +112,11 @@ class RealtimeBleStream {
 
   /// Start (or switch to) streaming [fileId] over BLE with realtimeFlag=1.
   Future<void> startForFile(int fileId) async {
-    if (_starting) return;
+    if (_starting) {
+      // The recorder names the current file while a start is still under way.
+      _startNext = fileId;
+      return;
+    }
     if (_fileId == fileId && _state.active && _sink != null) {
       _stopRequested = false;
       _idleFinalizeTimer?.cancel();
@@ -141,6 +146,9 @@ class RealtimeBleStream {
     } finally {
       _starting = false;
     }
+    final next = _startNext;
+    _startNext = null;
+    if (next != null && next != fileId) await startForFile(next);
   }
 
   Future<void> _openSession(int fileId) async {
@@ -209,6 +217,12 @@ class RealtimeBleStream {
         return;
       }
       final secret = AudioFileSecretKey.parseFrame(pkt.raw);
+      if (secret != null && secret.fileId != _fileId) {
+        // Its audio must not be saved under the name of another recording.
+        _log('head is for ${secret.fileId}, not $_fileId');
+        unawaited(startForFile(secret.fileId));
+        return;
+      }
       if (secret != null) {
         _decryptOn = crypto.initFileDecrypt(
           fileId: '$_fileId',

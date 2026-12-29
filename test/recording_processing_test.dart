@@ -180,6 +180,65 @@ void main() {
     expect(c.recordingView(ref).text, contains('Hello there'));
   });
 
+  test('a new recording is never saved under an older one in the list', () async {
+    final ble = _Ble();
+    final c = RecorderController(
+      loadPersistedState: false,
+      ble: ble,
+      appleSpeech: _Apple(),
+    )..connected = true;
+    addTearDown(c.dispose);
+    await c.startRecord();
+    ble.filePage([for (var i = 0; i < 10; i++) 1000 + i]);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(c.realtimeState.fileId, isNull);
+    expect(c.currentRecordingReference?.fileId, isNull);
+  });
+
+  test('Whisper starts after Stop in the app, and again when the take grows',
+      () async {
+    final directory = await Directory.systemTemp.createTemp('whisper-pause-');
+    addTearDown(() => directory.delete(recursive: true));
+    final file = File('${directory.path}/205.wav');
+    await file.writeAsBytes([1, 2, 3]);
+    final whisper = _Whisper();
+    final ble = _Ble();
+    final c = RecorderController(
+      loadPersistedState: false,
+      ble: ble,
+      whisperSpeech: whisper,
+      appleSpeech: _Apple(),
+    )
+      ..speechProvider = SttProvider.whisper
+      ..groqApiKey = 'key';
+    addTearDown(c.dispose);
+    RealtimeStreamState part(bool active) => RealtimeStreamState(
+      active: active,
+      fileId: 205,
+      path: file.path,
+      bytesReceived: 320,
+    );
+    await c.startRecord();
+    c.handleRealtimeStateForTesting(part(true));
+    await c.pauseRecord();
+    c.handleRealtimeStateForTesting(part(false));
+    expect(whisper.keys, isEmpty);
+    await Future<void>.delayed(const Duration(seconds: 5));
+    expect(whisper.keys, hasLength(1));
+
+    // A full stop later finds the same audio and must not pay for it twice.
+    ble.stopRecording();
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    c.handleRealtimeStateForTesting(part(false));
+    await Future<void>.delayed(const Duration(seconds: 1));
+    expect(whisper.keys, hasLength(1));
+
+    await file.writeAsBytes([1, 2, 3, 4, 5, 6]);
+    c.handleRealtimeStateForTesting(part(false));
+    await Future<void>.delayed(const Duration(seconds: 1));
+    expect(whisper.keys, hasLength(2));
+  });
+
   test('MOSS paused take is not submitted until a full stop', () async {
     final directory = await Directory.systemTemp.createTemp('moss-pause-');
     addTearDown(() => directory.delete(recursive: true));
